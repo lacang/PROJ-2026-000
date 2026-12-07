@@ -1,0 +1,153 @@
+---
+name: api-credit-monitoring
+description: Use when 查各家 API 账户余额、额度与充值时机，或给用量额度搭「快见底」定时告警。
+version: 1.0.0
+author: Hermes Agent
+license: MIT
+metadata:
+  hermes:
+    tags: [api, billing, balance, quota, monitoring]
+    related_skills: [volcengine-ark-usage, tencent-tokenhub-usage, douyin-live-capture]
+---
+
+# 预付费 API 账户余额巡检
+
+## When to Use
+
+用户问“我账户还有多少钱/额度”“某某平台余额还有多少”“今天花了多少钱”“实时看看几个账户”，或者要建一个每日余额巡检。**余额**（还剩多少）和**消费**（今天花了多少）是两件事：余额走下面的 API/控制台路线，服务侧 token 消费走本地 cron 账本（见「算今天的 token 花费」一节）。各云厂商自己的 usage 账本另见 `volcengine-ark-usage` / `tencent-tokenhub-usage`。
+
+## 先分层：API 能查的 和 只能登控制台的
+
+拿到“查看账户”这类需求，**先分类再动手**，不要一上来就去抠 cookie：
+
+| 类型 | 判断依据 | 走法 |
+|---|---|---|
+| 有公开余额 API | DeepSeek、TikHub | 直接带 Bearer 请求，最稳 |
+| 只有控制台 | 火山引擎、腾讯云等云厂商 | 没有余额查询 API。走 CDP 借用户已登录的浏览器读正文（见下节），不要抠 cookie |
+| 平台型账号 | 抖音、小红书、微信读书 | 不是“余额”，是行为任务，见最后一节 |
+| 流量型账号 | 代理机场（neworld 之类） | 余额常年 0.00，真正要看的是**剩余流量、到期日、当日已用**；走 CDP 读页面 |
+
+**用户说"所有在用的 API"时先枚举来源，别凭记忆列**：`<本机凭据文件>` 的 KEY/TOKEN/SECRET 键名、`<本机凭据文件>.md` 的 `##` 标题、`06_Operations/API消耗与省钱.md` 的通道调整记录、`config.yaml` 的 providers/fallback 段。只列名字和用途，不回显值。
+
+**先把手上有 key 的查完报数字，再谈要不要碰 cookie。** 用户听到具体金额才算这件事开始了。
+
+## 已验证的端点
+
+```
+DeepSeek  GET https://api.deepseek.com/user/balance
+          Authorization: Bearer <key>
+          返回 balance_infos[0].total_balance（字符串）+ is_available
+
+TikHub    GET https://api.tikhub.io/api/v1/tikhub/user/get_user_info
+          Authorization: Bearer <key>
+          返回 user_data.balance / free_credit / is_active，api_key_data.expires_at
+
+TikHub    GET https://api.tikhub.io/api/v1/tikhub/user/get_user_daily_usage
+          同理，但**会计费**，别拿它做健康检查
+```
+
+TikHub 的路径前缀是 `/api/v1/tikhub/user/`。`/api/v1/user/info`、`/user/me`、`/user/balance` 全部 404——猜路径会在 404 里绕圈，直接查 `https://api.tikhub.io/openapi.json` 里的 `TikHub-User-API` 段。
+
+## 控制台路线：借用户已登录的浏览器读数
+
+云厂商没有余额 API 时，别抠 cookie、别碰钥匙串——用 CDP 连上用户已登录的浏览器读页面正文。方法和坑在 `remote-browser-cdp-ops`，各家登录通道能不能走看那个技能里的站点登录通道参考文件。
+
+已验证：火山引擎登录后 `https://console.volcengine.com/finance/overview` 的正文前 900 字里就有「可用余额 ¥x」「月度消费 ¥x」「可开票金额 ¥x」，不用点进账单页。下方的资源包列表全是 `¥ 0.00`，别误读成余额。
+
+**预付费「AI 节省计划」（递减型套餐包）的余量在另一个页面**：`https://console.volcengine.com/finance/instance/subscription`（费用中心→订阅→我的订阅），正文里有「AI节省计划-递减型-N元-1个月 … ￥余量 / ￥总量」和实例ID。它跟「可用余额」是两笔钱，别混。overview 的「消费汇总」区也能看到节省计划的扣费额。巡检这类套餐用 `scripts/volc_savings_plan_watch.py`（自带 CDP 隧道自愈 + 低余量 watchdog），按量填空即可。
+
+腾讯云登录后（实测端点）：`https://console.cloud.tencent.com/expense/overview` 正文里有「可用余额 ¥x元」；`https://console.cloud.tencent.com/expense/bill/detail`（费用中心→账单查看→明细账单）正文里有「总费用 X元 = 现金支付 + 分成金 + 赠送金 + 代金券支付」和「最近没有产生费用 / 近6个月消费走势」，用来判断本月有没有出账扣款。`expense/transaction`（收支明细）是废 URL，显示「当前页面无法访问」，别用。腾讯云是会话型登录，重启浏览器后常被踢回登录页要用户重扫；重扫后用 `cdp.pages()` 找 `console.cloud.tencent.com` 且 URL 不含 `login` 的标签再读，别读那个残留的 `cloud.tencent.com/login?s_url=...` 标签。
+
+**报告前先确认登录态**：URL 还在登录域、或正文是「扫码登录/请输入验证码」，说明根本没进去，此时报的任何数字都是错的。
+
+**`_read_text` 报「没有该站标签页」不等于真没标签**：重启浏览器后站点被踢回登录域，URL 关键词失配就会这么报。这时用 `cdp.new_tab` 显式打开目标页读一次，若落在登录页就是登录态掉了（按 `remote-browser-cdp-ops` 让用户重登一次），别当成「标签不存在」反复重试。
+
+**CDP 隧道会断，读之前先探活**：脚本连容器 `127.0.0.1:9223`，它转发到 Mac Edge 的 `9222`。`curl -s http://127.0.0.1:9223/json/version` 有 `Browser` 字段才通。断了用 `ssh -o ExitOnForwardFailure=yes -N -L 9223:127.0.0.1:9222 mac` 重建——**必须丢进后台常驻任务**，`ssh -f -N -L ...` 在当前 ssh 配置下会挂住不返回，别在前台等它。Mac 侧 Edge 要以 `--remote-debugging-port=9222` 启动。`browser_exec` 工具是独立 harness 会话（about:blank），不是用户 Mac 的 Edge——操作真实浏览器、读登录态必须走 CDP 9223，别拿 browser_exec 去判断。
+
+**登录态掉了、要用户扫码时，把二维码送微信里给他扫**：CDP `Page.bringToFront` 激活登录标签 → `Page.captureScreenshot` 存 PNG → 回复里用 `MEDIA:/绝对路径` 发图（微信原生出图）→ 让用户扫完回一声 → 再读正文。腾讯云登录页默认就是「微信登录」二维码，清晰可扫。一次一家，扫完立刻读数、再切下一家，别把三个登录页一起甩给用户。
+
+**用户要求登录态持久化，别反复扫码**：用户明确要登录态存到服务器本地、能长期复用（诉求是「不能老让我给你扫码」）。每家登录成功后就把该站登录态导出到服务器本地受保护文件（600 权限、不进对话/不进 git），下次读数前先恢复；真掉了才让用户扫一次。别把「每次都让用户重扫」当默认做法。实现前先确认哪种导出/恢复方式在当前 CDP 通道下可行，别空口承诺。
+
+## 流量型账号：代理机场（neworld）
+
+没有 API，走 CDP 读 `https://neworld.tv/user` 正文即可：`剩余流量`、`今日用量`、`累计用量`、`还有 N 天到期（具体时间）`。
+
+**签到状态不能用按钮文案判断。** 实测签到成功后按钮会变成「已签到」，但也可能仍是「签到」、点下去才弹「今天已经签到过了」；两种表现都出现过。正确判据是页面上的 **`上次签到时间：YYYY-MM-DD` 是否等于今天**；拿按钮文字或 `disabled` 属性判断不可靠。
+
+**「请完成以下验证后再签到」是弹窗模板的静态文案，不代表真的有人机验证。** 只要点击后弹出「今天已经签到过了」，就是签成了，不要去折腾滑块/图形验证。点击后页面不会自动刷新，需 `Page.reload` 再读，否则读到的还是上一次签到日期。
+
+**签到要领流量（512MB）必须先切选项。** 签到卡里有两个 radio：`input[name="checkin_type"][value="traffic"]`（领取流量）和 `value="time"`（领取时长），**默认勾的是 time**，直接点「签到」会领到 4 小时时长，每天一次改不回来。要先点 traffic 的 **label**（约 106×36，比 13×13 的 input 好命中）再点按钮。元素坐标随滚动变化，点前用 `e.scrollIntoView({block:'center'})` 滚到视口中央再读 `getBoundingClientRect()` 中心。结果弹窗是「签到获得了 X」+「好」按钮，关掉再复读确认。现成脚本 `scripts/neworld_checkin.py`。
+
+这类签到是**纯点击、无风控**，与抖音/小红书的每日任务不是一回事——可以代点，也可以定时跑。真要定时且站点会看行为指纹，时刻和点击轨迹都要每天漂移：随机窗口选时刻、鼠标走弧线多步移动、点击位置随机偏移。拟人化点击轨迹与随机时刻调度的完整做法见 remote-browser-cdp-ops 技能的 humanized-cdp-ops 参考页。
+
+## 两个必踩的坑
+
+**Cloudflare 1010。** 裸 `curl` 或 Python 默认 UA 打 TikHub 会返回 `403 error code: 1010`，意思不是 key 错、不是没权限，是浏览器完整性检查。换成常见桌面浏览器 UA 立刻恢复：
+
+```
+Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36
+```
+
+看到 403 + 1010 不要急着换 key、也不要默认要挂代理（这个域名直连是通的）。
+
+**key 不在 config.yaml 里。** DeepSeek 的 key 在 `<本机凭据文件>` 的 `DEEPSEEK_API_KEY`，config.yaml 只写了 provider 和 base_url；用 `awk` 从 config.yaml 里抠 `sk-` 会得到长度 8 的垃圾并返回 401。抓 key 一律读 `.env`，且不要把值打印到对话里——只说长度或前 6 后 4。
+
+## 算今天的 token 花费（cron 账本）
+
+用户问「今天花了多少钱」时，除了查各家余额，还要算服务侧实际烧掉的 token。口径：
+
+- 账本：`/opt/data/cron/usage_audit.jsonl`，一次 cron 跑动一行，字段含 `ts`、`job_id`、`total_tokens`（部分行有 `None`）。
+- **时间戳是 UTC**：北京时间某天 = UTC 前一天 16:00 到当天 16:00。按北京时间窗口聚合，别按 UTC 自然日切，否则差 8 小时。
+- 聚合容错：字段可能是 `None`，用 `g(x,k)=x.get(k) or 0` 再求和，不然直接 TypeError。
+- 单价从 `/opt/data/workspace/06_Operations/API消耗与省钱.md` 读，当前口径约 `¥0.1 / 百万 token`；单价会变，每次读文件确认，别写死。
+- `job_id` 对 `/opt/data/cron/jobs.json` 里的 `id` 才能报出是哪个任务烧的钱，列消耗前几名比总数更有说服力。
+- **主会话（当前对话）不进这个账本**，只统计 cron。报数时必须说明「不含本次对话本身」，别让用户以为这是全部支出。
+
+余额接口（DeepSeek/TikHub）只给余额、不给当日消费；火山控制台收支明细要逐笔看日期才知道今天有没有扣款（最近一笔若是旧日期，就是今天没花）。
+
+## Codex 用量额度：查当前 + 搭「快见底」告警
+
+Codex 查的是 rate limit 用量百分比，不是钱，端点走 `codex_reset.py status --json`（从 `aaamosh/codex-reset` 的 raw 下载到服务器，只读；`consume` 才会花重置卡，别碰）。它读 `/root/.codex/auth.json` 的 token 请求 `chatgpt.com/backend-api/wham/usage`。只看 `usage.rate_limit.primary_window`（5h）和 `secondary_window`（7d）的 `used_percent` + `reset_after_seconds`，别把账号 email/account_id 回显到对话里。
+
+**cron/ssh 启动的脚本继承不到登录 shell 的代理。** 在脚本开头显式注入 `http_proxy/https_proxy`（本机 `http://172.18.0.1:7893`），否则 `chatgpt.com` 在容器里直接 network unreachable——grep 报错会误导成脚本逻辑错。
+
+**「快见底告警」用三层 watchdog，别让 agent 每半小时空跑：**
+1. 服务器侧只读判定脚本：查用量，超阈值才输出一行告警，否则输出空；把「是否已告警」写状态文件做去重——跨过阈值报一次、回落后复位、再跨再报，输出必须稳定无时间戳。
+2. 本地 `scripts/` 下的 monitor 脚本：ssh 过去跑那个判定脚本，原样透传输出。
+3. cron 走 `monitor=` 模式（输出变化才唤醒、空输出静默），`deliver` 明确写 `weixin:<chat_id>` 别靠 origin 解析。
+
+**cron 的 `script` 路径必须相对 `/opt/data/scripts/`。** 绝对路径或带 `~` 的会被拒（`Script path must be relative to /opt/data/scripts/`），建任务时直接给文件名。
+
+**压低阈值做端到端验证时，改阈值和恢复之间必须等后台 agent 真跑完。** 否则 agent 执行时读到的已是恢复后的脚本、输出为空，那条告警根本没发——结果只能按「已有微信通道推断」，等于没验到。run 阻塞/看 `agent.log` 的 delivered 记录等干净验证法见 `proactive-followup`。测试用的状态文件和临时脚本收尾要清掉，别留成下次误报。
+
+## 现成脚本
+
+`scripts/volc_savings_plan_watch.py`（部署副本 `/opt/data/scripts/volc_savings_plan_watch.py`）巡检火山递减型节省计划余量，自带 CDP 隧道自愈与低余量 watchdog；`--json` 出数字、默认仅低于阈值才输出，`INSTANCE_HINT` 里的套餐名按实际改。
+
+`scripts/neworld_checkin.py`（部署副本 `/opt/data/scripts/neworld_checkin.py`）拟人化签到领流量：`--dry` 演练、`--force` 忽略已签判断。配套的 `/opt/data/scripts/neworld_checkin_scheduler.py` 做每天随机时刻调度，cron 每小时触发它。
+
+`scripts/balance_check.py`（部署副本 `/opt/data/scripts/balance_check.py`）已接好 DeepSeek、TikHub，火山和腾讯留成 `ok: None` 的占位行，接上以后把函数塞进 `PROVIDERS` 字典即可。用法：
+
+```
+python3 /opt/data/scripts/balance_check.py          # 人读，一行一家
+python3 /opt/data/scripts/balance_check.py --json   # 机读
+```
+
+系统 `python3` 可能没装 `websocket-client`，一跑 CDP 就 `ModuleNotFoundError: websocket`。**不要写死解释器路径**——venv/解释器会被重建，旧路径会失效（曾指向已不存在的 `/opt/data/cache/pioenv/bin/python`）。跑之前当场探测哪个解释器带该模块：`for p in /usr/local/bin/python3 /usr/bin/python3; do "$p" -c "import websocket" 2>/dev/null && echo "$p OK"; done`，用探到的那个跑完整脚本；`/usr/local/bin/python3` 通常带。容器 python 常没有 pip、ensurepip 也会失败，别指望现场装。DeepSeek/TikHub 走 HTTP 那部分只用标准库，任何 python3 都能查——可先用系统 python 把这两家的数字报出来，再慢慢修 CDP。
+
+CDP 读登录页/抓二维码用 `scripts/cdp_tool.py`（list/read/activate/shot/js/open），比每次手拼 `Runtime.evaluate` 省事。
+
+输出带币种符号（`¥`/`$`），因为 TikHub 计美元、DeepSeek 计人民币，混着报会让人误判还剩多少。两处改动后记得同步：skill 里的副本和部署副本。
+
+## 报告口径
+
+一行一家，只给数字和异常；没接通的那家直说“需 cookie”，不要含糊成“查询失败”。用户对“钱在动”很敏感，顺带说一句本次对话本身消耗了多少（前后两次余额差）比任何形容词都有说服力。
+
+## 边界：不要代做平台“每日任务”
+
+用户提到“抖音/小红书的每日领取”“微信读书每日阅读任务”时，先分清是不是真有这回事，再明确回绝不可做的那部分：
+
+- **微信读书**：每日阅读得书币是真实机制，但靠客户端检测真实翻页与停留时长。脚本伪造阅读会被拒付，重则限号，不建议自动化。
+- **抖音 / 小红书**：普通用户没有“每日签到领钱”，只有创作者任务、直播任务和平台活动，全在 App 内。网页端接口是另一套且风控严，硬上有实际限流风险——而这类账号本身是用户做 IP 的资产，不值得为几毛钱去冒。
+
+可以承诺的是：每天的余额巡检、该充值的提醒、账目对账。不承诺代签到、代刷时长。用户报出具体平台和额度时再单独评估那一家。

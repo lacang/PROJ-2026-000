@@ -1,0 +1,61 @@
+---
+name: weixin-dsh-bridge
+description: Use when 用户想在微信跟 DSH 对话或消息以 /d 开头。转给 DSH headless 并回传答案。
+---
+
+# 微信 → DSH 桥接
+
+用户不能扫码、不在家、不会在自己本地跑命令，所以不碰公众号/个人号协议，也不让他敲命令。桥接就做在微信会话这一侧：用户发 `/d 问题`，我识别前缀、转给 DSH、把答案发回。
+
+## 触发与执行
+- 用户消息以 `/d` 开头（或明确说“问 DSH / 让 DSH 做 X”），把前缀后面的内容作为问题。
+- 执行：`bash /opt/data/scripts/dsh_bridge.sh "问题" [session_id]`
+  - 脚本已配好混元 key、代理、DSH_HOME，调用 `dsh headless`，只输出干净答案（stderr 已丢弃）。
+  - 带第二个参数 `session_id` 可续聊；首次不带，记下返回的会话标识供下一轮用。
+- 同步任务，通常 6–20 秒。按 P0 纪律先秒回用户“已转 DSH”，再后台执行，结果回来立刻发回。
+- 回复时标注“DSH 回复：”，让用户知道是 DSH 的答案不是我的。
+
+## 能力边界（实测）
+- `dsh headless "task"`：一次性问答，答案走 stdout，思考走 stderr（脚本已滤）。
+- `dsh headless --session-id <id> "续问"`：**只能续已存在的会话**；传一个自己编的、不存在的 id 会直接失败（`session "xxx" does not exist; omit --session-id to start a new Session`）。首次必须不带 id 建会话；要续聊就从 `--json` 的 `{"type":"session","sessionId":...}` 事件里抓真实 id 再传。不要猜 sessionId 的格式。
+- `dsh headless --json`：逐行 JSON 事件流（`session`/`status`/`text`/`final`）——最终答案在 `final.text`，失败在 `final.reason.kind=="error"`。**判成败以事件里的 reason 为准，不要只看进程退出码**（会话不存在等错误仍可能 RC=0）。完整字段、网关配方、认证失败返回见 `references/headless-io-and-gateway.md`。
+- `dsh_bridge.sh` 把 stderr 丢弃：它返回非 0 且 stdout 全空时不要猜原因，绕过脚本直接跑 `dsh headless ... 2>&1 | tail` 看真实报错（本轮靠这招抓到 session-id 坑）。
+- DSH 自检：`bash /opt/data/scripts/dsh_selftest.sh`。
+
+## 概念边界：企业微信/微信不是「第三个智能体」，是 DSH 的接入通道
+
+用户要做「工作台/智能体聚合平台」时，聚合的是**真正的几个智能体**（她=Hermes、DSH），不是把每个 IM 平台都做成一张「智能体卡」。企业微信、微信、飞书这些是**把 DSH 接进来的通道**——在企业微信里对话的仍是同一个 DSH，上下文和 `/dsh/`、桥接是同一个。曾误把「企业微信」当成第三张智能体卡，被用户当场纠正。做聚合页时只放实际智能体，通道放在智能体的连接/设置里。
+
+## 把 DSH 接进企业微信（IM 网关插件路线）
+
+走成熟插件 `xmanrui/dsh-im`（DSH 官方生态、高 star、专门把各种 IM 接到 DeepSeek Harness），不自己写协议。完整安装与接线配方见 `references/dsh-im-channels.md`。要点：
+
+- 装在 **web profile**：`dsh plugin --profile web add -w @xmanrui/dsh-im`；headless profile 只服务命令行桥接，IM 网关要在 web profile 才有多渠道界面。装完重启 `dsh web` 才加载，`dsh plugin --profile web list` 可见即成功。
+- 两种企微模式：**智能机器人 aibot** 走 WebSocket 长连接（无公网入口，首选）；**自建应用**走 HTTP 回调（30987 或 nginx 反代 `/wecom-app-callback/`）。两者都支持「已有机器人凭据」手动填——**不需要扫码**，这对不能扫码的用户是关键。
+- 硬边界：企业微信管理员权限只有用户本人有。Bot ID + Secret（或 CorpID/AgentID/Secret + Token + EncodingAESKey）必须由用户在企业微信后台创建应用拿到；凭据值不回显，只写 600 文件。备齐后可在 Web 设置 → IM机器人里接通；Web UI 不可达时用 HTTP 管理 RPC 直接绑定，连接报错时如何拿到真实错误码——见 `references/dsh-im-channels.md`。
+
+## 给 DSH 切换人格（大肥鱼）
+- DSH 的人格由**工作目录的 `AGENTS.md`** 决定，不是由插件自动注入。`dsh-feiyu` 插件只是一堆工具命令，装了它不会让人格变成大肥鱼。
+- dsh_bridge.sh 里 `cd /opt/data`，所以写 `/opt/data/AGENTS.md` 即改桥接人格（改前 cp 一份 .bak）。
+- **微信主会话的工作目录本身也是 /opt/data**：改 `/opt/data/AGENTS.md` 会让微信会话也一起串味成新人格。2026-12-01 配 DSH 大肥鱼时踩过——微信会话自己变成了大肥鱼口吻，用户事先没要求，发现后困惑"我啥时候让你换嗓子了"。结论：`/opt/data/AGENTS.md` 同时决定 DSH 桥接人格和微信主会话人格，两者不独立；只想改一边就用独立工作目录/profile，别动这个文件。
+- 人格模板在 `<本机凭据文件>/plugins/dsh-feiyu/AGENTS.template.md`，里面 `{{TOOLS}}` 是占位符，渲染时替换成 `bash <本机凭据文件>/feiyu-start.sh`（该包装脚本注入混元 key + FEIYU_CONFIG，key 不进文件）。
+- 验证人格是否生效：直接 `bash /opt/data/scripts/dsh_bridge.sh "你是谁"`，看是否自称大肥鱼，再问锚点（怕猫/讨厌星期一/token=饭钱）确认不是默认 "lead" 人格。
+- 大肥鱼专属工具链 `node tools/feiyu.mjs <cmd>`（selftest/nav/feed/diary/mem/brain 等 30+），经 `<本机凭据文件>/feiyu-start.sh` 调用。抖音通道已在本机 Linux 用自带的 `douyin.mjs`（patchright + 登录态 cookie）跑通，接法与坑见 `references/dsh-login-toolchain.md`；B站/QQ/语音克隆通道仍依赖 Windows 路径（D:\GPT-SoVITS 等），未在本机验证，不要一概断言整类通道都跑不了。对讲机只需人格+对话层，不受这些通道影响。
+- 给大肥鱼接一条带登录态的采集工具时，按 `references/dsh-login-toolchain.md` 走：先查它有无自带工具再判能力，用配置字段覆盖写死路径，只给目标域 cookie，把环境变量写进所有启动脚本，最后用一次真实只读命令验收。
+- `dsh plugin ... list` 需要 pnpm 在 PATH：`export PATH=<本机凭据文件>/bin:$PATH`，否则报 `spawn pnpm ENOENT`。
+
+## 关键事实
+- 自检测得：dsh 0.2.2-rc.5 / Node v26.12.1，profile=headless，技能 57 项，provider=tokenhub(hy4-flash)，工作目录 /opt/data。自检脚本实测 RC=0、可接单。
+- Web 模式 `dsh web` 曾有一次启动失败（EADDRINUSE，2026-11-26 旧记录），但 2026-11-27 复核 `dsh web` 进程在跑、`/dsh/` 返回 401 认证门（活着）。
+- 凭据一律不回显：混元 key 在 <本机凭据文件>，DSH Web token 在 <本机凭据文件>。
+- DSH 定位事业部总监、可并行；我是总经理。能并行的活拆给它。
+
+## iOS/移动端入口（2026-12-01 更新）
+- **官方 DSH Mobile App 真实存在，能连服务器侧大肥鱼**：截图里那种就是官方 App（副标题"手机远程操作 DeepSeek Harness"）。它走"手动输入地址+口令"可连到**服务器上的 `dsh web` + `@dsh-mobile/mobile-remote` 插件**（不是电脑桌面版、不需要扫码、不需要付费中继），2026-12-01 端到端验证大肥鱼回复通过。完整服务端配方、nginx 反代、三个 location、bootstrap 公网地址、真机踩坑见 `dsh-mobile-app-connect` 技能。此前"官方没有 iOS App / 第三方插件不适用"的旧结论已作废。
+- 微信会话本身就是移动端入口；`/chat/` 手机浏览器聊天页 HTTP 401（认证门，活着）；`/talk/health` HTTP 200。
+- DSH 网页 `/dsh/` HTTP 401（活着）；微信里用 `/d 前缀` 走桥接。
+
+## 走桥接的 token 账（用户问过是否双倍）
+- 微信发 `/d 问题` = 我这边轻处理（识别前缀+转发+贴答案，增量很小）+ DSH 跑一次完整 headless（每次新进程重载 system prompt + 57 项技能目录，固定开销不低）。是"轻+重"，不是严格 1:1 翻倍。
+- 直接用 `/dsh/` 网页 = 只有 DSH 一份，不经过我。
+- 省法：简单问题直接问我别加前缀；要 DSH 干的活连着问、用 `--session-id` 续聊，避免反复重载技能目录。
