@@ -41,6 +41,37 @@ select id, model, json_extract(model_config,'$.gateway_runtime.provider'),
 from sessions order by started_at desc limit 5;
 ```
 
+### runtime_generation 与 runtime_revision —— 两个独立计数器，别当成“必须对齐”
+
+这俩是乐观锁计数器，**不是一对相等关系**，取值不等不等于错位：
+
+- `runtime_revision`：状态 CAS 修订号，每轮 turn 结算 +1（源码 `session_settlement_recovery.py:_mark_unknown`、`session_worker_reservation.py` 里 `runtime_revision=runtime_revision+1`；`session_authority.py` 注释明写 “Turns bump runtime_revision”）。
+- `runtime_generation`：执行体/策略代次，策略变更、压缩、reservation 时 +1（`hermes_state_mutation_prepared.py:_commit_policy`、`hermes_state_mutation_compress.py`）。
+
+一个 turn 正在跑时 generation 先加、revision 等结算才加，所以 **`gen=rev+1` 是活跃会话的正常态**，包括此刻正在回复用户的那个。拿 `gen!=rev` 当“服务器重启代次错位”去 `session_reset` 收尾，等于每轮巡检都杀活会话——表现为告警每几分钟刷一次、每次收尾的正是一个正常会话，收尾后 revision 补上、差值归零，看着像“修好了”，其实是误杀。
+
+**判别方法：看分布，别看单条。**
+
+```python
+# 未结束会话的差值分布；健康态绝大多数 diff=0，个别 +1 = 正在跑的 turn
+select runtime_generation-runtime_revision d, count(*)
+from sessions where end_reason is null group by d order by d;
+```
+
+历史备份里若见 `gen=1, rev=70~400` 这种 rev 远大于 gen 的行，那是 revision 反复累积，且 `end_reason` 多为 `ws_orphan_reap`/`startup_orphan_reap`——原生回收已正常收尾，同样不是错位。
+
+**真正的卡单信号只有一个：`session_admissions.status='unknown'`**（会话未结束 + 该表有 unknown 行）。机制：网关重启时正在跑的一轮被 fenced 成 unknown，卡住会话 FIFO，后续真人消息全被挡、不生成回复；而主动 `hermes send` 不受影响，所以表现为“你发的能收到、我发的没回音”。Hermes 原生 orphan 回收（`session_viewer_close.py` 的 `startup_orphan_reap`）**明确不碰 messaging-gateway 会话**，所以微信卡单需要专门处理，但判据必须是 `unknown`，不是 `gen!=rev`。
+
+官方结算入口：`hermes sessions discard <sid> --yes`（结算 unknown admission、不重放输入）。自愈脚本的正确姿势：先备份 state.db（备份失败即中止，防不可逆）→ 只对 unknown 行调官方 discard → 脚本自身不直接 UPDATE sessions → 靠 discard 后 unknown 消失实现幂等。
+
+**`docker exec` 进网关容器跑 hermes CLI 必须加 `--user hermes`。** 默认以 root(uid 0) 进容器，而 `/opt/data` 属主是 hermes(uid 999)；`gateway_runtime_discovery._private_node` 要求控制路径 uid == 当前 uid，root 访问被判 `unsafe_control_path` 直接拒绝。**告警 `hermes send` 和结算 `hermes sessions discard` 两条命令都要加**，漏一条就表现为“检测到了、自愈没生效”。不要 chown `/opt/data` 绕过——那会破坏整个容器权限模型。另注：容器内没有 docker.sock，`docker exec` 只能在宿主机上跑，检测脚本本身也只在宿主机 systemd 下生效。
+
+**验证卡单检测脚本（验检测逻辑，不碰生产库）**：用几 KB 的最小测试库，只建 `sessions`（`id/source/runtime_generation/runtime_revision/end_reason`）和 `session_admissions`（`seq/admission_id/target_session_id/owner_epoch/generation/status`）两张表，塞三类行——真卡单（unknown + 未结束）、`gen=rev+1` 的 terminal 正常会话、已结束却残留 unknown 的会话。断言只命中第一类。**绝不复制 1.1G 生产库到 scratch**：那是把分区写满、让“备份 state.db”那步报 `Errno 28` 的直接原因，磁盘就是这么被塞到 99% 的。
+
+**验证自愈链路（端到端，在宿主机上）**：注入一条带完整字段的假卡单到真实库——`session_admissions` 有 NOT NULL（`request_id` 等）和自增主键 `seq`，`sessions` 有 `started_at` 等 NOT NULL；从一条现有 terminal admission 复制全部列、去掉 `seq`、改 `status='unknown'` 与 `target_session_id`，再配一条未结束的假 session。设 `HERMES_WATCHDOG_ALERT_TARGET=""` 避免测试时刷告警。跑完看日志的错误阶梯：`unsafe_control_path`（root 身份，未加 `--user hermes`）→ `session_read_only`（身份对了，但假会话缺 owner，`resolve_unknown_as_owner` 拒）。能降到 `session_read_only` 就证明 uid 修复生效——真卡单有合法 owner 才会真正结算，假会话到不了“结算成功”是正常的，别当失败。测试前后各快照一次未结束会话集合并 diff，断言原有会话零丢失；假卡单、测试备份、日志当场删净，备份目录指 scratch 之外并恢复到保留策略份数。
+
+**root 0600 的备份库容器里读不到**（如 `watchdog_backups/*.bak`，属主 root、权限 600）：SSH 到宿主机用 root 读，别在容器内反复试 sqlite 连接（只会报 `unable to open database file`）。
+
 ## session_model_usage —— 按模型聚合的真账本
 
 比 `sessions` 更适合回答“哪个模型花了多少”。列：`session_id, model, billing_provider, billing_base_url, task, api_call_count, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, estimated_cost_usd, cost_source, first_seen, last_seen`。

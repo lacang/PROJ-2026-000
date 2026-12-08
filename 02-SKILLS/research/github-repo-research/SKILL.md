@@ -1,6 +1,6 @@
 ---
 name: github-repo-research
-description: Use when mining GitHub for repos on a topic.
+description: Use when mining GitHub for repos or vetting tool lists.
 version: 1.0.0
 author: Hermes Agent
 license: MIT
@@ -17,6 +17,7 @@ metadata:
 ## When to Use
 
 - 用户说「去 GitHub / gh 查一下 X」、「GitHub 上有没有做 X 的」
+- 用户甩来一组项目/工具（榜单截图、九宫格、链接清单）问「有没有有用的」——这是筛工具可用性，不是选题分析
 - 需要按主题找开源工具、数据集、资料库，而 web_search 只能给博客不给仓库
 - 需要在仓库里取一手内容（清单、词表、配置模板），而不只是推荐链接
 
@@ -39,6 +40,8 @@ curl -s -H "Authorization: Bearer $TOK" -H 'Accept: application/vnd.github+json'
 
 **找某个博主／创作者本人的仓库时，按建仓日期切，不按星数猜。** 先把分享链接解成正文和发布时间（抖音短链：`curl -s -o /dev/null -w '%{url_effective}' -L <短链>` 取到 `video/<id>`，再用 TikHub `fetch_one_video` 拿 `desc` 与 `create_time`），然后用 `created:>YYYY-MM-DD` 加主题词搜、按 stars 排序：建仓日期与发布日同一天、README 关键词对得上的才是本人。星数最高的通常是被转发带火的机构项目，不是作者那个。
 
+**UGC（短视频字幕/截图/弹幕）里的项目名会拼错：`search/repositories?q=<名> in:name` 返回 `total_count=0` 时，先 web_search 这个名字找正确拼写和 owner，再回 GitHub 搜，别判定「仓库不存在」。** 视频把 `SkillSpector` 写成 `SkillSpecter`（少一个 c），直接搜零结果，`web_search("<名> GitHub AI agent")` 一下就带出正确名与 owner。高重名项目一定要先拿到 `full_name` 再下结论。
+
 ## 二、必守的两条命令形态
 
 **`-o 文件`，不要管道回读。** `terminal()` 的 stdout 约 20KB 截断，直接 curl 到 stdout 会切在 JSON 中间，`json.loads` 报 `Expecting ',' delimiter` 或 `Invalid control character`。必须落盘再用 `json.load(open(fn))` 解析。这一步没有绕过方法，别试纠正字符串转义。
@@ -46,6 +49,8 @@ curl -s -H "Authorization: Bearer $TOK" -H 'Accept: application/vnd.github+json'
 **仓库改名/搬家会 301，必须读回 `full_name` 确认。** `pr3y/Bruce` 现在是 301 到 `BruceDevices/firmware`；curl 不带 `-L` 拿到空 body，`json.loads` 报 `Expecting value: line 1 column 1`，很容易误判成「仓库不存在」。一律 `-L`，并把返回的 `full_name` / `html_url` 打出来核对——对不上说明读的是旧名转发或别人的 fork，星数、版本、release 全是别人的。
 
 **要读仓库里多个文件时，先一次取全树，不要逐个 `contents`。** `https://api.github.com/repos/<o>/<r>/git/trees/<branch>?recursive=1` 落一个 JSON，本地筛路径（`[p for p in paths if 'cardputer' in p.lower()]`），再只取真正要读的那两三个文件。曾为找某个 build env 在不在，循环拉了 50 个 `.ini`，两分钟和上下文全花在无关文件上，而一次 tree 调用就能列出全部命中。
+
+**跨多个仓库拉 metadata 时逐个落盘 + 短超时，别一次并发全拉。** 一轮里同时拉九个仓库的 README/metadata 会整体超时，只落两个文件、汇总脚本还没跑完；改成逐仓库短超时、每个仓库单独写 `<name>.meta`，超时也只丢一个、进度可续。汇总时直接读盘上的 `.meta`，别在内存里攒全部结果——中途挂了还能读盘重算。
 
 **`HEAD` 当分支名取原文。** 不知道默认分支时用：
 
@@ -60,6 +65,8 @@ curl -sL 'https://raw.githubusercontent.com/<owner>/<repo>/HEAD/<path>' -o out.t
 搜 `kink` 命中的是 Python 依赖注入容器和 Kubernetes CLI；搜 `bdsm` 命中的是 Bash 数据库管理器和 Bootstrap 条纹生成器。**按名字判断相关性一律无效**，必须看 description 和 README 才能确认。
 
 **判定顺序：description → 取 README（`HEAD/README.md`）→ 星级与 license → 有没有活链接（`*.github.io`、自托管域名）。一个仓库如果 README 里只有徽章没有内容，基本是壳。**
+
+**「本月神级/最新项目」这类榜单用 `created_at` 与 `pushed_at` 验，别照搬视频的「本月新」框架。** 这类合集里多数仓库建于数月之前、只是最近才被带火。两个时间一起看，才能分清是「本月新建」还是「本月翻红」，交付时如实点破，不把营销话术当事实复述。
 
 搜 issue/PR 时命中不等于方案存在：必须逐条拉 `/pulls/<n>` 看 `merged` / `merged_at`，未合并的只能写作「社区尝试」，不能算可复用实现。中文关键词噪声大（如「关闭TTS」多命中播放 bug），要结合正文判定。
 
@@ -84,10 +91,19 @@ m = re.search(r'<textarea id="Kinks">(.*?)</textarea>', txt, re.S)
 3. **真正的内容本体**放最后——搜到的一手数据要译成中文、按原结构组织，用户读的是这份，不是链接。
 4. 敏感题材（私密、成人、健康）落 `/opt/data/workspace/02_Knowledge/Personal/私密-*.md`，文件当附件发出去，聊天里只给要点。`.gitignore` 只覆盖 `私密-*.md` 一种扩展名：新格式（`.html` 等）必须先加一条 `02_Knowledge/Personal/私密-*.<ext>`，再 `git check-ignore -v <文件>` 确认命中，否则私密文件会跟着 workspace 一起进仓库。
 5. 一手内容是**评分清单／问卷**时，交付形态不是翻译稿，是能填的单文件网页——见 `single-file-web-tool` 技能。
+6. 用户要「查底／验明正身」时，交付是逐项给出 `full_name` + 星数 + 到底干嘛 + 风险提醒（license 是否 AGPL、作者是否声明仅供个人试验），不是链接清单；拼错的名字、夸大的「本月新」都在正文里点破。
 
 输出全程简体中文，仓库名、URL、命令保留原文。不写"调研报告"式的小标题堆叠，直接给清单和结论。
 
-## 六、别做的事
+## 六、用户说「有没有用的工具」时：筛工具，不做选题
+
+用户甩来一组项目问「有没有有用的」，**默认交付是工具可用性判断，不是选题／蹭热度分析**。用户纠正过这一区别——他不要选题，要看哪个工具真能用。按他自己的目标筛：跟他已有能力重合的、游戏／健身类、作者自述仅供个人试验的、纯选题调研工具，一律判「不推荐」并给一句原因；真正能落地的才深挖 README、安装、实测。
+
+装 Python 工具／从 git 拉包**必须带本机代理**：pypi 直连会静默超时，`uv tool install` 挂死、重试无效。带 `HTTPS_PROXY=HTTP_PROXY=ALL_PROXY=http://127.0.0.1:7890` 再装。这是安装 FIX，不是「这个源不能用」的结论。
+
+**判断工具是否真正可用靠一次最小实测，不看 star 数或 README 承诺**：装完先 `--version` 通，再拿一个已知样本跑一遍最小模式。扫描／审查类工具一律用本地模式（`--no-llm`），不把用户内容发给外部模型。给 skill 做安全扫描用 SkillSpector，CLI 细节与误报判读见 `references/skill-vetting.md`。
+
+## 七、别做的事
 
 - 不要为了省 token 只打一个查询词就下结论——搜 6–9 种形态是这类活的下限。
 - 不要列出没有访问验证的仓库就当推荐：先看 `*.github.io` 或 demo 站能不能打开。

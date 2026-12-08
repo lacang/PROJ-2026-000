@@ -1,0 +1,74 @@
+---
+name: mac-photos-icloud-import
+description: Use when 要把相机卡照片自动增量导入 Mac 照片并进 iCloud 相册。
+version: 1.1.0
+author: 大骚鱼
+license: 自用
+metadata:
+  hermes:
+    tags: [mac, photos, icloud, launchagent, applescript, photo-import]
+    related_skills: [mac-remote-file-curation]
+---
+
+# Mac 照片自动导入与 iCloud 相册
+
+## When to Use（何时用）
+用户想把相机卡插进 Mac 后自动、增量地把新照片导进「照片」并进入 iCloud 相册，不想占手机、不想手动点导入。也用于判断一台 Mac 的 iCloud 照片到底开没开、评估开了会不会撑爆磁盘。这台 Mac 是经 ssh 反向隧道操作的执行端，系统 macOS 12、Photos 7；iCloud 空间清理转 `mac-remote-file-curation`。
+
+## 先分清两个组件，别混成一件事
+- 组件 A「iCloud 照片同步」：双向、全量、不可逆，开了会把云端所有照片和视频拉到 Mac。高风险，需 Apple ID 密码（用户已授权代填）。开前必须核对登录账号是不是目标 iCloud（见下）。
+- 组件 B「本地自动导入管道」：纯本地、可逆、可控，卡插进去自动导进照片库。先搭这个。
+
+用户说“打开吧、开始弄”时，先搭组件 B 并验证，再动组件 A。本用户已明确把整台电脑和全部密码交出来，不要求“本人在场”“给你点击路径自己点”——别拿这个当理由拖着不做。真正该停的是事实性障碍（见组件 A 的账号核对、磁盘余量），不是“人不在场”。
+
+## 判明 iCloud 照片状态（只读，动手前必做）
+库路径 `~/Pictures/Photos Library.photoslibrary/database/Photos.sqlite`：
+- `select count(*) from ZASSET;` 本地资产数。
+- `select count(*) from ZCLOUDMASTER;` 云端主纪录数；为 0 且本地资产数远小于云端总张数，说明 iCloud 照片没开。
+- 另一端在 iPhone「设置 → Apple ID → iCloud → 照片」看云端总张数，两边一比就知道差多少没下来。
+- `df -g / | tail -1` 看可用空间。
+
+把“本地少、云端多、磁盘紧”的结论明确告诉用户，再谈开不开。
+
+## 组件 A：开 iCloud 照片
+0. **先核对登录的 Apple ID 是不是目标账号——开同步前的硬门槛，但判据要准。** 以头像下的邮箱为权威标识跟用户描述比对；iCloud 页的储存总量（如“5 GB 中的 4.4 GB 已使用”或“2 TB（267.52 GB 可用）”）只作参考，它是会缓存的显示值——实测同一账号先显示 5 GB、重进面板后变成 2 TB。看到储存量对不上先别急着判“登错号”：重新进面板或截图复核一次，邮箱一致就按同一账号继续，用户比面板更清楚自己是哪个号。只有邮箱确实不是目标账号才是硬停、请用户切换——在错误的号上开同步会把照片塞进错地方、白占空间，还把本地库牵到错的云端。
+1. 确认磁盘余量；紧张就先清视频/截屏（见 `mac-remote-file-curation` 的“iCloud 照片与储存”一节）。
+2. 一定选「优化 Mac 储存空间」，绝不选「下载并保留原图」——后者把全尺寸原图全拉下来，十几 G 瞬间见底。注意区分：iCloud 页底部那个「优化 Mac 储存空间」是管 iCloud 云盘的，照片的优化选项在勾选“照片”后单独出现。
+3. 打开面板用 `osascript -e 'tell application "System Preferences" to reveal pane "com.apple.preferences.AppleIDPrefPane"'`——macOS 12 上实测能正确落在 Apple ID 页；`open "x-apple.systempreferences:com.apple.AppleID-Settings.extension"` 会跳错到「通知与专注模式」。
+4. 切侧栏子页：`set selected of row 6 of table 1 of scroll area 1 of window 1 to true`（iCloud 通常是第 6 行）有效；`click UI element "iCloud" of row 6 ...` 返回 missing value 且不切页。行号先 `get name of every UI element of table 1 of scroll area 1 of window 1` 确认。
+5. 读页面状态：`get value of every static text of window 1` 常返回空（文字嵌在深层 group）；用 `get entire contents of window 1` 找元素，或直接 `screencapture -x /tmp/s.png` 拉回本地用 vision_analyze 读——后者最稳，账号、储存量、各开关勾选状态一眼全有。
+6. 本用户已授权自己输密码、自己点：账号核对没问题就直接点，不必给点击路径让用户自己来。点完截图读回确认落在哪页、勾没勾上。
+7. 别碰「关闭并删除照片」那个红字按钮——那会关掉所有设备的 iCloud 照片并启动 30 天倒计时。
+
+### 点开关后的密码授权框：唯一真正该停的硬边界
+点“照片”复选框会弹 macOS 系统授权框（“iCloud 偏好设置想要更改您的帐户。键入密码以允许。”）。结构：`sheet 1 of window "Apple ID"` 里 UI element 4=“好”、5=“取消”、9=密码安全框。
+
+这个框的 SecureTextField 不接受脚本可靠输入——实测 AX `set value` 读回长度与屏幕圆点数对不上、`set focused` 返回 false、`keystroke` 会丢字符甚至屏幕显示 0 圆点、`click` 密码框返回 missing value。**别把 `value of` 安全框的读回当成输入成功的证据**，一律截图 + vision_analyze 数圆点核对。
+
+因此输入尝试要有上限（两三轮，以截图核对为准）：输不对就停手、点“取消”收拾现场（确认 sheet 数=0、照片值仍为 0），把“点一次开关+输一次密码”交给用户本人。这不是“等人到场”式拖延——本用户已授权代输，但系统安全框是真绕不过去的事实障碍；继续盲试只会浪费轮次、还可能累积输错触发 Apple ID 锁定。交回时说清其他都就绪、只差这一下。
+
+## 组件 B：本地自动导入管道
+三个零件：扫描脚本 + LaunchAgent 定时守候 + 去重记录。模板见 `scripts/gr_autosync.sh` 和 `scripts/com.dashao.grautosync.plist`（路径里的用户名按实际改）。
+
+步骤：
+1. 脚本放 `~/.gr_autosync.sh`（chmod +x），plist 放 `~/Library/LaunchAgents/com.dashao.grautosync.plist`。
+2. `launchctl load ~/Library/LaunchAgents/com.dashao.grautosync.plist` 加载，`launchctl list | grep <label>` 确认在跑。
+3. 脚本每轮扫 `/Volumes/*/DCIM/*` 和 `/Volumes/*/DCIM`，只收 JPG/JPEG、跳过 RAW（DNG/RAF），按「文件名|大小」去重到 `~/.gr_autosync_seen`，只把新文件用 `osascript` 批量 import 进照片库。
+4. 内置磁盘守卫：可用空间低于阈值（默认 8G）就跳过本轮并发通知，绝不在磁盘紧张时继续导入。
+5. `StartInterval` 设 120 秒、`RunAtLoad` 为 true。不用 WatchPaths 监听卷挂载——定时轮询足够且更稳。
+
+导入语法：`osascript -e 'tell application "Photos" to import {POSIX file "...", POSIX file "..."}'`，返回 media item id 即成功。
+
+## 验证（关键：别污染真实照片库）
+- 验证 import 能力：`screencapture -x /tmp/gr_test.png` 造一张，导进去前后查 `ZASSET` 计数 +1 即通。但 Photos 的 AppleScript `delete` 报 -10000 删不掉，测试图会永久留在库里——这步最多做一次，别反复造。
+- 验证发现+去重逻辑：测试卡造在用户目录（如 `~/Pictures/TESTCARD/DCIM/100RICOH/`），复制一份脚本把 import 换成 echo，连续跑两轮。第一轮应发现新 JPG、跳过 DNG；第二轮应全判为“已导入过”、导 0 张。验证完删掉测试目录和脚本副本。
+
+## 坑
+- 别在 `/Volumes` 下 mkdir 造测试卡：普通用户对 `/Volumes` 根目录没有写权限，直接 Permission denied。测试卡造在用户自己的目录。
+- 别用 `sudo -S` 管道喂密码：会被工具层当成爆破向量直接拦。测试根本不需要 root，绕开 sudo。
+- 脚本里别用 `log` 当函数名或变量名：macOS 有 `/usr/bin/log`，未定义的 `log "..."` 会被当成系统 log 命令报 `Unknown subcommand`。用 `echo` 追加日志或另起名字。
+- `grep -qF "$key" "$SEEN"` 在 SEEN 不存在时报 `No such file`；脚本开头先 `touch "$SEEN"`，或 grep 加 `2>/dev/null`。
+- 去重键用「文件名|文件大小」，别只用文件名——换卡后同名文件会漏判。
+- Photos 的导入项删不掉：`delete` 媒体项报 `AppleEvent处理程序失败 (-10000)`，按 id 删也报。别把测试图导进真实库指望事后清理。
+- 别拿“等人到场”“给你点击路径自己点”当拖延借口：本用户已把机器和所有密码交出来，明确要求直接弄；账号核对通过就自己点。只有邮箱确实不符、磁盘会爆、或系统授权框的密码输不进去（见上）才是该停的理由。
+- `get entire contents of window 1` 有时返回 0 个元素（窗口状态切换后 AX 树没刷新），别据此判断“读不到元素”。逐层 `UI element N of ...` 访问仍正常：iCloud 服务表在 `UI element 1 of window 1`（group）→ `UI element 13`（滚动区）→ `UI element 1`（表“iCloud服务”）；“照片”复选框是第 1 行 cell 里的第 1 个元素，逐层取到后 `perform action "AXPress"` 可稳定弹出授权框。

@@ -16,7 +16,7 @@ metadata:
 
 用户要求“整理/清理我的电脑”“把文件归档到云端”“腾出磁盘空间”，且目标机器是通过 ssh（含反向隧道）操作的 Mac。也用于排查“明明有文件但读不到”（ TCC ）与“删不掉、Permission denied”（ root 所有）。
 
-不适用于：机器开不了机（转 `mac-startup-recovery`）、只清缓存不归档（只需本文的“分类判据”一节）。
+也用于判断这台 Mac 能不能装某个原生 App/桌面端（硬件与系统支持矩阵）。不适用于：机器开不了机（转 `mac-startup-recovery`）、只清缓存不归档（只需本文的“分类判据”一节）。
 
 通过 ssh 反向隧道操作对方 Mac，把家目录清干净、有价值的归档到 iCloud、腾出磁盘。
 
@@ -204,6 +204,12 @@ while s != 0 {
 
 - **设完必须读回验证**，不能只凭 `result=0`（那是 API 返回成功，不是屏幕真的变了）：`IODisplayGetFloatParameter(s, 0, kIODisplayBrightnessKey as CFString, &val)`，确认 `val` 等于目标值（实测最暗读回 `0.0`）。
 - 跑完删掉 Mac 上的临时 `.swift` 文件，不留垃圾。
+
+## 装原生桌面 App：先查硬件与系统支持矩阵
+
+用户要在自己 Mac 上装原生桌面 App（如 Hermes 桌面端）时，先看芯片和系统版本：这台 Mac 是 **Intel x86_64 + macOS 12.7.6**，官方 Hermes 桌面端只支持 Apple Silicon + macOS 13+。源码安装在 Node 验证那步也会卡死（`dyld: Symbol not found: __ZNSt3__122__libcpp_verbose_abortEPKcz`，符号来自 macOS 13 才有的 libc++）。两条路都不通，别重复尝试，失败后清掉半装目录和临时 git 代理配置。
+
+要桌面界面就用网页工作台 `http://<服务器IP>/hermes/`（浏览器打开输密码；界面在本地，记忆、技能、会话都来自服务器）。除非用户换了 Apple Silicon 机器或升级到 macOS 13+，不要重新尝试原生安装。
 
 ## 取浏览器登录态（cookie）
 

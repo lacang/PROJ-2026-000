@@ -23,6 +23,8 @@ metadata:
 ## 实时纪律（P0，主人 2026-12-03 定）
 主人发「开始录制 / 开始，我直播间」这类指令，**主会话直接起录制脚本，不走 cron 派单**（cron 有 1 分钟 fire 延迟 + agent 启动，会超时）。从主人发消息到 ffmpeg 开始写文件，≤1 分钟。做法：收到指令→立即 `terminal(background=true)` 跑 `dyhub_live_record.sh <roomId> <秒数> <前缀>`→12 秒查文件大小确认在写→回报。用户说「停」同理：主会话直接 `kill -INT` ffmpeg 真 PID，不等 cron agent 收尾。派单只用于调研、采集台账这类不紧急的活，绝不用于开录/停录。
 
+**脚本备份**：`dyhub_live_record.sh` 和 `dyhub_sse_to_jsonl.py` 都在 scratch、都会被 24h prune；开录前先确认在，不在就从本技能 `scripts/dyhub_live_record.sh` / `scripts/dyhub_sse_to_jsonl.py` `cp` 回 `/opt/data/cache/scratch/`。两个备份都是直接能跑的，脚本丢了别自己重推链路。
+
 ## 0. 别做「录屏」
 
 服务器没有桌面，也别搭 Xvfb + 浏览器帧抓取——那是拿 CPU 换低画质。正确做法是**抓 flv 直链，ffmpeg `-c copy` 原样落盘**：不吃渲染、画质等于原画、可长跑。
@@ -178,14 +180,14 @@ GET  /api/v1/douyin/web/fetch_user_live_info_by_uid?uid=...                     
 
 ## 坑
 
-- **坑：`dyhub_sse_to_jsonl.py` 在 scratch 会被 prune，事件采集静默失败。** 实测 2026-12-04：`/opt/data/cache/scratch/dyhub_sse_to_jsonl.py` 丢失，一键脚本里 ffmpeg 录像照常写文件、但 `collect.log` 报 `can't open file ... No such file or directory`，events.jsonl 全空，很容易误判成「这场没评论」。持久备份在本技能 `scripts/dyhub_sse_to_jsonl.py`，丢了就 `cp` 回 scratch，再单独补采：`timeout <秒> ssh -i <SSH私钥路径> root@<服务器IP> "curl -sN -m <秒> 'http://127.0.0.1:8757/api/events?roomId=<web_rid>'" | python3 /opt/data/cache/scratch/dyhub_sse_to_jsonl.py <目录>/events.jsonl`。字段坑：dyhub SSE 方法名是 `rawMethod`，汇总脚本读 `raw_method`，备份脚本已做映射。
+- **坑：`dyhub_live_record.sh` 和 `dyhub_sse_to_jsonl.py` 都在 scratch、都会被 prune，后果不同。** 主录制脚本丢了就是 `No such file or directory`、直接开不了录（整条链路要重建）；采集脚本丢了则 ffmpeg 录像照常写文件、但 `collect.log` 报 `can't open file ... No such file or directory`，events.jsonl 全空，很容易误判成「这场没评论」。两个的持久备份都在本技能 `scripts/`，丢了就 `cp` 回 scratch 再跑，别自己重推链路。单个补采：`timeout <秒> ssh -i <SSH私钥路径> root@<服务器IP> "curl -sN -m <秒> 'http://127.0.0.1:8757/api/events?roomId=<web_rid>'" | python3 /opt/data/cache/scratch/dyhub_sse_to_jsonl.py <目录>/events.jsonl`。字段坑：dyhub SSE 方法名是 `rawMethod`，汇总脚本读 `raw_method`，备份脚本已做映射。
 - **坑：容器内直接 curl 宿主 dyhub 的 `127.0.0.1:8757` 一定不通**（服务绑宿主 loopback）。脚本必须经 `ssh -i <SSH私钥路径> root@<服务器IP>` 再 curl；账号要先 `POST /api/accounts` 建、`POST /api/accounts/:id/cookie` 导入 cookie，否则 connect 直接报「没有可用的账号」。
 - **坑：先起 ffmpeg 再建目录。** `cd: No such file or directory` → `URL` 变量为空 → ffmpeg 拿空地址退出 1，日志一片空白看着像网络问题。先 `mkdir -p`、先落地址文件、再起进程。
 - **坑：把 `blob:` 当播放地址。** MSE 的 blob URL 给 ffmpeg 只会报协议不支持。
 - **坑：用 `performance.getEntriesByType` 空数组断定没流。** 空数组只代表没从这个入口拿到，不代表流不存在；按第 2 节转钩子重抓，别急着回用户「抓不到」。（但它有值时 `name` 里的 URL 是带 sign 的完整地址，可直接用。）
 - **坑：录完直接 kill 外层 shell。** `pgrep -af "ffmpeg.*<tag>"` 第一个命中的往往就是跑 ffmpeg 的那个 bash（命令行里含 ffmpeg 字样），kill 掉它以后 ffmpeg 只是变成孤儿继续写同一个文件，之后一开新录制就是两个进程抢写。用 `pgrep -f "^ffmpeg .*<tag>"` 拿到真 PID，`kill -INT` 让它自己收尾（SIGINT 会写完整尾部，SIGKILL 会缺关键帧）。
 - **坑：用户中途喊「停」时只取消 cron，ffmpeg 不会停。** `cronjob cancel` 只停 agent 那层，它起录的 ffmpeg 子进程继续写到自然结束。取消任务后必须 `pgrep -af '^ffmpeg'` 找到真 PID、`kill -INT` 收尾，再复核 12s_check 和 video.flv 是否落盘，才能如实报「实得时长 + 文件大小 + 有没有完整一趴」。
-- **用户说「现在开始」别走 cron `in 1m` 派单。** 主人明确抱怨「你派单有延迟」（那条 25 分钟的录制因调度延迟几乎白起）。这类即时开录需求直接用 terminal background 起 `dyhub_live_record.sh`，秒级开录；起后 12 秒查 `12s_check.txt`（小于 100000 字节就是没在录）。
+- **用户说「现在开始」别走 cron `in 1m` 派单。** 主人明确抱怨「你派单有延迟」（那条 25 分钟的录制因调度延迟几乎白起）。这类即时开录需求直接用 terminal background 起 `dyhub_live_record.sh`，秒级开录；起后 12 秒查录制目录里 `video.flv` 的字节数是否在长（约 8 MB/分钟，小于 100000 字节就是没在录）。
 - **坑：`process_live.py` 吃两个参数（`src` + `prefix`）。** 只给一个直接 `IndexError: list index out of range`，日志第一行就是 traceback，看着像脚本坏了，其实是参数少一个。
 - **坑：ffprobe 读正在录的 flv，`duration` 是 `-t` 预写的目标值，不是已录时长。** 起播 15 秒的 1500 秒任务会显示 `duration=1500`、算出码率只有 13 kbps，看着像流坏了。判断正常与否只看 `size` 是否在长（约 8 MB/分钟）。
 - **坑：默认 `python3` 跑 funasr 脚本。** 用 `/opt/data/tools/funasr-venv/bin/python`；`yt-dlp` 也装在这个 venv 里（`python -m yt_dlp`）。
@@ -193,3 +195,5 @@ GET  /api/v1/douyin/web/fetch_user_live_info_by_uid?uid=...                     
 - **坑：同一条 flv sign 用第二次会连不上。** 先 `-t 6` 试过、再用同一条地址起长录，ffmpeg 卡在开流阶段——**输出文件根本不创建**（`/proc/<pid>/fd` 里只有 socket、没有目标文件），几十秒后报 `tls: Unknown error` / `Error opening input: Input/output error`。别当地址过期排查：sign 有并发限制。重载直播间页面重抓一次地址即好；长录加 `-rw_timeout 15000000` 防无限等。**起长录后 10 秒必查一次文件是否在长**，否则 25 分钟后才发现录了个空。
 - **坑：把后处理算出的周期直接写进汇总／档案。** 自动收尾脚本不等独立校验就把 `loop_period` 落进交付物，上游若是 lag=1 假解，错误结论就进了档案。周期／接缝先对照验收拼图和距离曲线确认再落盘；已写错的结论要回头改掉，不能留着。
 - **坑：从页面 HTML 正则抠流地址。** HTML 里搜得到的 flv URL 常只有 `expire`、缺 `sign`，直接给 ffmpeg 拉就是 `403`（实测西麦直播间）。诊断时把它和一条已知能拉的流逐参数对比，一眼看出缺 `sign`；修复只能从真实请求重抓（第 2 节），别在 HTML 上继续调正则。
+- **坑：`terminal()` 前台命令用 `nohup/disown/setsid` 包后台会被拒**，工具要求改用 `terminal(background=true, notify_on_complete=true)`；被拒那次整条命令（含前面的 `cp` 备份恢复）一个字都没执行，所以恢复脚本备份要放在单独的调用里先落地，再起后台录制。
+- **坑：dyhub `POST /api/rooms/connect` 可能 >8 秒**，`curl -m 8` 超时（exit 28）但房间其实连上了；给 `-m 25`，拿不准先查 `/api/rooms` 看 status 是不是 `live`，别重复 connect。

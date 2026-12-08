@@ -40,6 +40,17 @@ metadata:
 2. 服务器侧转发：`ssh -f -N -L 9223:127.0.0.1:9222 <host>`。**别给这条命令追加远端 `sleep`**（`... <host> 'sleep 600'`）——`-f` 加远端命令会让调用一直等到命令结束，工具调用直接超时。也别用 `pkill -f '9223:127.0.0.1:9222'` 清旧隧道：模式会匹配到执行它的 shell 自己的命令行、把自己杀掉。从 agent 工具里建隧道最稳的是后台跑裸 `ssh -N -L ...`（不带 `-f`、不带远端命令）。
 3. 客户端连 ws 时把 `webSocketDebuggerUrl` 里的 `127.0.0.1:9222` 换成 `9223`，并带 `suppress_origin=True`。少任一处都是握手失败，报错文案（`Connection refused` / Origin 被拒）指不出真正原因。
 4. 转发会随网络抖动断。断了先看反向隧道还在不在（`ssh root@<host> 'ss -tln | grep 2222'`），隧道自愈后重建转发即可；**不要因为转发断了就重启浏览器**，那会白丢一次登录态。
+5. 目标机睡眠等于整条链路断：CDP 调试端口和反向隧道都在那台机器上，它一睡 `ssh` 报 `Connection timed out during banner exchange`、CDP 调用抛 `WebSocketTimeoutException`。排查先 `pmset -g assertions | grep -iE 'PreventSystemSleep|caffeinate|amphetamine'` 看防睡眠断言是否还在，别急着改电源设置或再加防睡眠进程——常驻 `caffeinate -dimsu` 或 Amphetamine 往往已在保底。用户要求机器常醒时，自动化里不要发 `pmset displaysleepnow` 强制息屏。
+
+## 开标签读页面（复用已登录会话）
+
+要在同一个已登录的浏览器里查多个页面，别重启浏览器，直接开新标签——新标签继承该浏览器 cookie，登录态跟着走：
+
+- 开标签：`urllib.request.Request('http://127.0.0.1:9223/json/new?'+quote(url), method='PUT')`，返回 `id` 与 `webSocketDebuggerUrl`。**必须 PUT**，GET 会被拒。
+- 读正文：连 ws（`suppress_origin=True`）发 `Runtime.evaluate`，`expression` 用 `document.title + '|||' + location.href + '|||' + document.body.innerText.slice(0,3000)`，取 `result.result.value`。
+- 触发懒加载：读之前连发几次 `window.scrollBy(0,1200)` 并 sleep，商品流/列表多是滚动才渲染。
+- 收尾：`GET http://127.0.0.1:9223/json/close/<id>` 关掉测试标签，别在用户浏览器里留一堆空标签。
+- 报数字前先验登录态：跳到 `/login`、或正文出现「请登录 / 扫码登录 / 加载中」就是 SPA 空壳，返回 200 也没数据。
 
 ## 填输入框
 
@@ -52,8 +63,17 @@ metadata:
 
 - 坐标取 `getBoundingClientRect()` 的中心；用文字节点的估算位置会偏几十像素。
 - 点之前用 `document.elementFromPoint(x, y)` 确认命中的就是目标元素，命中父容器说明坐标落在空白上。
+- **截图和 DOM 会打架，以 DOM 为准**：登录页/多视图页里 `captureScreenshot` 拍到的视图和 `Runtime.evaluate` 读到的 input 可能不是同一个——截图是「登录方式选择页」，DOM 里却有一套位于视口下方（y>844）的表单。表单在视口外时 `elementFromPoint` 返回 null、元素不可交互，此时无论怎么 click/touch 都点不动。判断「当前真正显示的是哪个视图」用 `elementFromPoint` + 表单 rect 的 inView，别信截图，也别信 DOM 里存在这个元素就等于可点。
+- **视口高度别乱加**：把 390×844 加高到 1100/1400 想让下方表单进视口，表单会按 CSS 比例等比下移（y 从 931→1187→1487），永远差约 87px 点不到。页面是固定定位/ pc 版式时加视口高度没用，改用真实 mouse click 走它认的那套事件。
+- **Taro / React Native Web 页面（京东秒送等）不认 `element.click()` 和合成 pointer 序列**，换几种点法页面都不动；只能 `Input.dispatchMouseEvent` 发真实 mousePressed/mouseReleased。先滚动进视口再取 `getBoundingClientRect()` 中心，坐标随滚动重算。
 - **按钮可能只绑 `onMouseDown`、没有 onClick**：读 `Object.keys(el).find(k=>k.startsWith('__reactProps$'))` 里的 `on*` 键即可看出。这种按钮发 `mouseReleased`/`click` 不会触发，要发 `mousePressed`，或直接调 props 里的 `onMouseDown`。
+- **操作项可能藏在「更多」下拉里，初始不可点**：目标按钮文字相同但 `x=0,y=0`、`rc.width=0`。先点开同行的「更多」（用 rect 的 y 区分导航「更多」和行内「更多」），再重扫可见元素取坐标；用 `rc.width>0` 判真可见，别拿隐藏元素的旧坐标去点。
+- **破坏性操作是两步确认**：关机/删除这类按钮点完弹确认框（「确认XX吗？」+「确定」），必须再点一次「确定」才生效。点完第一步用正文关键词判是否出确认框，别以为一次点击就完事；确认框的「确定」坐标同样取 rect 中心。
 - **判死要拿网络证据**：`Network.enable` 之后点一次，抓 9 秒。**0 个请求 = 手势根本没生效**（被行为检测拦了），不是表单校验失败。此时不要在同一按钮上换十种点法，直接告诉用户这家网页端点不动、换站或让他手动登一次。
+
+## 手机 H5 在桌面宽屏上错位时
+
+用 vw 单位布局的手机 H5 在 1252px 桌面视口里会被放大错位、元素尺寸算成 0、根本点不到。先 `Emulation.setDeviceMetricsOverride {width:390,height:844,deviceScaleFactor:1,mobile:true}` 让页面按手机尺寸重排再操作；完事 `Emulation.clearDeviceMetricsOverride` 还原。截图交给 vision 定位坐标时也要 dpr=1：`captureScreenshot` 在 dpr=2 下返回 2 倍像素，而 `Input.dispatchMouseEvent` 用的是 CSS 像素，坐标会差一倍、点偏。
 
 ## 登录通道：先判后动
 

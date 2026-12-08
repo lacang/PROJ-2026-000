@@ -16,6 +16,7 @@ metadata:
 - 用户报告 429 / TPM limit reached / 400 模型名错误 / 回答与预期模型不符
 - 要盘清“现在到底用什么 provider、什么模型、哪份配置在生效”
 - 要审计能力边界、配置残留、备份与日志现状
+- 磁盘占用过高（>85%）或用户要求腾出若干 GB 可用空间
 
 ## 始终生效的规则
 
@@ -366,6 +367,8 @@ ps -eo pid,pcpu,rss,etime,args --sort=-pcpu | head -6
 | 日志 | **上次检查以来的新增** ERROR / Traceback | 各 `logs/*.log` |
 | 体积 | 数据库 > 阈值、磁盘 > 85% | `stat` / `statvfs` |
 
+**坑（体积问题常常是自造的）**：诊断或故障注入时把生产 `state.db`（1.1GB 级）`cp` 到 scratch 当测试库，再叠加备份任务每份 1.1GB 的留存，几次就能把盘推到写不进去。查真实库用只读连接（`sqlite3.connect('file:/opt/data/state.db?mode=ro', uri=True)`），需要可写测试库就用空 schema 的小 fixture，绝不复制整份生产库。完整清理流程见 `references/disk-space-reclaim.md`。
+
 四个实现要点（踩过才知道）：
 
 1. **日志按字节偏移读增量**，不要按“今天几行”统计——没有统一时间戳格式的日志会重复计数或漏计。偏移存进 `work/selfcheck_*.json`；**文件变小说明轮转了，偏移归零**。
@@ -563,6 +566,7 @@ curl -s -m 15 -x http://127.0.0.1:7890 -w 'proxy=%{http_code}\n' https://api.tel
 - `references/multi-model-delegation.md` —— 多模型与子代理模型路由：`delegate_task` 无 per-call 模型参数、kanban 卡级 `--model/--provider` **已实测生效（经 gateway 回库，不走 argv）**、`actual_model` 的唯一可信源（`session_model_usage`）与 **failover 静默降级陷阱**
 - `references/state-db-notes.md` —— `state.db` 关键表与可直接用的 SQL（会话模型、用量成本、cron、FTS），含**隔夜复盘**用的 `cron/executions.db` 查询
 - `references/usage-accounting.md` —— 回答“今天用了多少 token / 花了多少钱”：三个数据源各自的边界、能与不能做的对账、成本估算的偏差口径
+- `references/disk-space-reclaim.md` —— 磁盘被堆满后安全腾空间：按目录 du 找大头、备份按保留策略只留 N 份、删前 grep 引用、删后核对在用产物、root 属主备份走宿主机、达标留缓冲
 - 同门技能 `agent-runtime-observability` —— 要把这些数上墙成看板/状态屏时，字段设计与图形选型在那里（含可跑的采集脚本）
 - `references/model-connectivity-probe.md` —— 单次低 Token 的模型连通性探针脚本 + 十条硬规则（要验证“这个 provider 到底能不能答”时看这个，别临场写）
 
@@ -587,6 +591,9 @@ curl -s -m 15 -x http://127.0.0.1:7890 -w 'proxy=%{http_code}\n' https://api.tel
 | grep `interrupt` 无命中 | 这个能力没有 | 键名与函数名不叫 interrupt（叫 `busy_input_mode` / `redirect` / `steer`）；先搜 `locales/*.yaml` 里用户看到的那句文案再反查代码 |
 | `install out of sync` | 安装坏了 | 缺构建工具，属告警不属故障 |
 | 微信“你发的能收到、我发的没回音” | 腾讯侧故障 / 重绑扫码 | 网关重启时正在跑的一轮被 fenced 成 `unknown`，卡住会话 FIFO：后续真人消息全被挡、不生成回复，而主动 `hermes send` 不受影响，所以表现为单向。判据：`gateway.log` 有 `paused: unknown_execution`，`state.db.session_admissions` 里该 session 有 1 条 `status='unknown'`。修复：备份 `state.db` 后 `hermes sessions discard <sid> --yes`（官方入口，结算卡单、不重放输入），队列随即流转。别去动腾讯侧或重绑扫码 |
+| 自愈脚本报“会话代次错位 gen!=rev”、要 reset 会话 | 真错位，收尾就好 | `generation` 与 `revision` 是两个独立的乐观锁计数器，不是必须相等的镜像；`gen=rev+1` 恰是 turn 执行中、revision 尚未结算的**正常活会话**（含正在回复用户的那个）。照此收尾等于每轮巡检都杀活跃会话。判卡单只认 `session_admissions.status='unknown'`，用官方 `hermes sessions discard <sid> --yes` 结算，别自己 UPDATE sessions。详见 references/state-db-notes.md |
+| 自愈/告警脚本里 `docker exec hermes-gateway ... hermes <cmd>` 报 `unsafe_control_path (... is owned by uid 999)` | 网关坏了 / 要 chown 目录绕过 | `docker exec` 默认以 root(uid 0) 进容器，而 `$HERMES_HOME=/opt/data` 属主是 hermes(uid 999)，`gateway_runtime_discovery._private_node` 要求控制路径 uid == 当前 uid 才放行。给**每条** `docker exec` 加 `--user hermes`（告警 `hermes send` 与结算 `hermes sessions discard` 都要加）。别 chown 目录绕过——会破坏整个容器权限模型 |
+| 手工注入假会话验证 `hermes sessions discard` / 自愈闭环，报 `session_read_only` | 假会话是坏数据、换个姿势再注入 | 真会话带 owner 与历史挂载字段，手写的假会话缺这些，`--user hermes` 也过不了挂载校验；它只能验到「检测层认不认 unknown」，验不了「结算成没成功」。要验真实闭环就在真会话里注入 `unknown`；否则明说只验到检测层，别宣称端到端通过 |
 | 账单大，于是拿执行次数排行当成本排行 | 跑得最多的任务最烧钱 | 次数多的是 `no_agent=True` 的纯脚本（零模型调用）；钱在 `no_agent=False` + `script=None` 的自主 agent 任务里。看字段，不看次数 |
 | 看板上“今天花费 ¥0”、据此认定没花钱 | 真没花钱 / 计费坏了 | `cron/usage_audit.jsonl` 只记 cron 且时间是 UTC，对话消耗在 `state.db` 的 `sessions.estimated_cost_usd`（另受 `session_model_usage.task` 分类）。两本账不同源，缺一本就会报 0 |
 | 拿“执行次数”当忙闲与健康指标 | 跑得多 = 在干活 | 次数多的是 10 分钟一次的看门狗（中位耗时 0.2 秒）；真正要看的是“今天跑过几个不同任务”与“超 5 分钟的有几次” |

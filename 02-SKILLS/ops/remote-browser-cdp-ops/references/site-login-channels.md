@@ -25,6 +25,14 @@
 - **必须先勾协议 checkbox**（`input[type=checkbox]`），不勾发码按钮无效。勾选用 JS `c.click()` 即可。
 - 发码成功的判据：按钮区变成纯秒数倒计时（如 `176s`），此时按「发送验证码」这几个字去找按钮会找不到，别误判成失败。
 
+**拼多多（mobile.yangkeduo.com/login.html）**
+- 登录页两个 tab：`.phone-login` 和 `.qrcode-login`，激活的那个带 `data-active="yellow"`。手机表单是 `input[placeholder=手机号码]` + `input[placeholder=验证码]` + `发送验证码` 按钮 + 协议图标 `i.agreement-icon`。
+- 手机号/验证码用 React 原生 setter + `input` 事件填入，逐字回读 value 确认，别只比长度。
+- 协议 `i.agreement-icon` 用 **JS `el.click()`** 勾上（class 从 `agreement-icon` 变 `agreement-icon checked`）；在这个元素上按坐标发 mouse click 反而不生效。
+- `发送验证码` 按钮对合成事件免疫，JS click / mouse click / touch 都点不出倒计时——别反复磕，让用户扫码或自己点。回读按钮是否变成「重新发送(N)」倒计时来判断短信是否已发：倒计时出现就是发了，哪怕当时没看到任何反馈。
+- 登录按钮 JS `click()` 不跳转；真实 mouse click 后要延迟几秒再查，靠标签 URL 是否离开 `login.html`、标题是否变「个人中心」判断成功，别拿点击瞬间的 body 文本下结论。
+- 成功判据：URL 跳 `personal.html`，标题「个人中心」，cookie 数比登录前多 1。
+
 ## 走不通的
 
 **腾讯云（cloud.tencent.com/login）**
