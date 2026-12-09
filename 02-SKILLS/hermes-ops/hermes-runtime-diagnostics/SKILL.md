@@ -504,6 +504,22 @@ sed -n '715,770p' /opt/hermes/gateway/run_busy.py
 
 结论怎么给：**不要说“框架不支持所以只能靠用法”**。正确表述是“能力在，被 X 条件降级了”，再给该条件的治法——压缩期排队 → 让压缩别撞在对话高峰期（`compression.threshold_tokens` 抬高 + `idle_compact_after_seconds` 设空闲阈值）；子代理期排队 → 主会话别跑子代理，长活交 cron。
 
+### 用户要的是“别再弹那个提示”——关掉 busy ack，不是关掉抢占打断
+
+用户说“这个提示关掉”“别再让我看到这个提示”时，他要的是**去掉那条通知气泡**，不是去掉抢占打断能力。两者是独立的开关，别混。
+
+- 那条 `↪ 已重定向当前运行。我会根据你的修正进行调整。` 是 `locales/zh.yaml` 的 `gateway.busy.redirected_head` / `redirected_tail`，由 `gateway/run_busy.py` 的 `_compose_busy_ack_message()` 拼出——它就是 busy ack（`⚡/⏩/↪/⏳` 那一族确认消息）。
+- **kill switch 是 `HERMES_GATEWAY_BUSY_ACK_ENABLED=false`**：判断在 `run_busy.py`，`os.environ.get(..., "true").lower() != "true"` 就 `return`——**输入照常处理，只是不发 ack**。这正是用户要的效果（打断照样生效，只是不弹提示），别去改 `busy_input_mode`。等价配置键是 `display.busy_ack_enabled: false`，经 `run.py` 的 `_DISPLAY_ENV_BRIDGE` 桥接成环境变量。
+- **生效路径的坑（决定要不要重启）**：`display:` 段只在网关启动时桥接一次；每回合热重载 `_reload_runtime_env_preserving_config_authority()` 只重读 `.env`、`agent.max_turns`、`sessions.*`，**不重读 display 段**。所以改 config.yaml 的 `display.busy_ack_enabled` 必须重启网关；而把 `HERMES_GATEWAY_BUSY_ACK_ENABLED=false` 直接写进 `$HERMES_HOME/.env` 下一回合就生效，**不用重启、不会切断当前对话**。用户正等着回复时走 `.env` 这条路。
+- config.yaml 是受保护文件，`patch`/`write_file` 会被拒（见步骤 14）；走 `.env` 追加一行即可，追加前先 `grep -q '^HERMES_GATEWAY_BUSY_ACK_ENABLED='` 防重复，且只回显该键、不打印 .env 其他内容（里面全是凭据）。
+
+排障顺序（从用户复述的那句话反查，别猜英文概念词）：
+```bash
+grep -n '已重定向当前运行' /opt/hermes/locales/zh.yaml         # → key: redirected_head/tail
+rg -n 'redirected_head' /opt/hermes/gateway --glob '*.py'       # → _compose_busy_ack_message
+rg -n 'BUSY_ACK_ENABLED' /opt/hermes/gateway --glob '*.py'      # → 开关判断处 + _DISPLAY_ENV_BRIDGE 桥接键
+```
+
 **这类跨文件溯源容易连跑十几轮 grep，用户只能干等。** 追代码超过 3 轮没有结论就派子代理去追，主会话先回一句“在查，几分钟”。
 
 ## 步骤 17：成本/资源失控——“停一条线”与“钱到底花在哪”
@@ -589,6 +605,7 @@ curl -s -m 15 -x http://127.0.0.1:7890 -w 'proxy=%{http_code}\n' https://api.tel
 | 想直接改 `config.yaml` 被拒 | 工具坏了 / 没权限 | Hermes 配置文件受保护，只能 `hermes config set`，改完 `hermes config get` 回读 |
 | 用户说“消息在排队 / 你停不下来” | 框架不支持抢占，只能改工作方式 | 能力内置在 `display.busy_input_mode: interrupt`；被“子代理活跃”或“正在压缩”两条硬规则降级成 queue。按步骤 16 查降级原因，别按 `interrupt` 关键词 grep 源码 |
 | grep `interrupt` 无命中 | 这个能力没有 | 键名与函数名不叫 interrupt（叫 `busy_input_mode` / `redirect` / `steer`）；先搜 `locales/*.yaml` 里用户看到的那句文案再反查代码 |
+| 用户要“把‘↪ 已重定向’那个提示关掉” | 关掉抢占/打断能力，或去改 `busy_input_mode` | 那是 busy ack 通知气泡，kill switch 是 `HERMES_GATEWAY_BUSY_ACK_ENABLED=false`（等价 `display.busy_ack_enabled`）；写进 `.env` 下一回合生效、改 config 要重启；打断照常处理，只是不弹提示 |
 | `install out of sync` | 安装坏了 | 缺构建工具，属告警不属故障 |
 | 微信“你发的能收到、我发的没回音” | 腾讯侧故障 / 重绑扫码 | 网关重启时正在跑的一轮被 fenced 成 `unknown`，卡住会话 FIFO：后续真人消息全被挡、不生成回复，而主动 `hermes send` 不受影响，所以表现为单向。判据：`gateway.log` 有 `paused: unknown_execution`，`state.db.session_admissions` 里该 session 有 1 条 `status='unknown'`。修复：备份 `state.db` 后 `hermes sessions discard <sid> --yes`（官方入口，结算卡单、不重放输入），队列随即流转。别去动腾讯侧或重绑扫码 |
 | 自愈脚本报“会话代次错位 gen!=rev”、要 reset 会话 | 真错位，收尾就好 | `generation` 与 `revision` 是两个独立的乐观锁计数器，不是必须相等的镜像；`gen=rev+1` 恰是 turn 执行中、revision 尚未结算的**正常活会话**（含正在回复用户的那个）。照此收尾等于每轮巡检都杀活跃会话。判卡单只认 `session_admissions.status='unknown'`，用官方 `hermes sessions discard <sid> --yes` 结算，别自己 UPDATE sessions。详见 references/state-db-notes.md |

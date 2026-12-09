@@ -89,6 +89,25 @@ nohup /Users/xuanbo/.local-node20/bin/codex remote-control --json >> ~/.codex/lo
 - **端到端验证（最关键，几 token 成本）**：`cd /root && env HTTPS_PROXY=http://127.0.0.1:7893 ... codex exec --skip-git-repo-check "Reply with exactly: LINK_OK"`，输出 `LINK_OK` 即服务端到 LLM 全链路通（实测 3,131 tokens）。Mac 端同理改用 7890 + managed codex 路径 + PATH，输出 `MAC_OK`。这不算付费语音调用，成本可忽略，是判断「修没修好」的黄金标准。
 - 端到端通 + 两端 daemon 用对代理重启后，让用户在 iPhone 重新发一次消息验证；daemon 重启会清掉旧腐化连接，旧会话超时记录是历史，别被残留报错误导。
 
+## 本机 Codex CLI / 登录态被误删后的恢复
+
+清理磁盘把 `~/.local-node20`、`.codex` 当缓存删掉后，症状：`codex: command not found`、`codex login status` 不可用、`~/.codex/auth.json` 不存在、旧 remote-control/app-server 进程还在内存但 CLI 派不了新任务。**登录态无法从旧进程环境变量恢复**，必须用户本人重新授权；别在挖 token 上耗时间。
+
+恢复 CLI（Mac）：
+```
+cd /tmp
+curl -fsSL -x http://127.0.0.1:7890 https://nodejs.org/dist/v20.18.1/node-v20.18.1-darwin-x64.tar.xz -o node20.tar.xz
+mkdir -p ~/.local-node20
+tar -xJf node20.tar.xz -C ~/.local-node20 --strip-components=1
+export PATH=$HOME/.local-node20/bin:$PATH
+npm install -g @openai/codex@0.175.0 --registry=https://registry.npmmirror.com
+~/.local-node20/bin/codex --version
+```
+- 默认 npm registry 会卡十几分钟；**直接用 npmmirror** 秒装。别单独装平台包（`@openai/codex-darwin-x64` 会 `removed 1 package`），主包带 registry 一次装好。
+- 下载/安装走 Mac 代理 7890，服务端是 7893（见上）。
+- 装完先 `codex --version`，再带代理做一次 `codex exec ... "Reply with exactly: LINK_OK"` 冒烟（见「请求超时」一节），确认链路通。
+- 最后按「报告与交互纪律」跑 device auth、把授权链接发用户本人重新登录。没登录之前不要声称“可以派活了”。
+
 ## 报告与交互纪律（用户明确偏好）
 - 需要本人做 ChatGPT 账号授权时，由我跑完 device auth 命令、把授权链接和验证码直接发给用户，不要让用户自己 SSH 去跑命令（原话"你别让我发，你给我连接"）。验证码和配对码只发用户本人，不落盘、不留存，用完清日志。
 - 地区/连通性：用户定"不绕过服务地区限制"时，先把通道可行性查清并给结论，不要反复拿合规问题打断。用户说"地区方案不考虑、连通性你去解决"即授权直接解决，不再追问地区细节。

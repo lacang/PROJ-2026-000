@@ -53,8 +53,19 @@ metadata:
 步骤：
 1. 脚本放 `~/.gr_autosync.sh`（chmod +x），plist 放 `~/Library/LaunchAgents/com.dashao.grautosync.plist`。
 2. `launchctl load ~/Library/LaunchAgents/com.dashao.grautosync.plist` 加载，`launchctl list | grep <label>` 确认在跑。
-3. 脚本每轮扫 `/Volumes/*/DCIM/*` 和 `/Volumes/*/DCIM`，只收 JPG/JPEG、跳过 RAW（DNG/RAF），按「文件名|大小」去重到 `~/.gr_autosync_seen`，只把新文件用 `osascript` 批量 import 进照片库。
-4. 内置磁盘守卫：可用空间低于阈值（默认 8G）就跳过本轮并发通知，绝不在磁盘紧张时继续导入。
+3. 脚本每轮扫 `/Volumes/*/DCIM/*` 和 `/Volumes/*/DCIM`。白名单按用户明确要求来：本用户要「JPG 和 RAW 都导」，收 JPG/JPEG + RAW（DNG/RAF/NEF/CR2/CR3/ARW/ORF/RW2/PEF/SRW/3FR/X3F，大小写都匹配），按「文件名|大小」去重到 `~/.gr_autosync_seen`，只把新文件用 `osascript` 批量 import 进照片库。
+   - **相册名以照片库里的真实名字为准，绝不用用户口头说的名字，也绝不凭口头名新建相册。** 用户说「理光 GR3」，库里真实相册名是 `RICOH GR3`（英文＋空格，已上万张）；按口头名 `make new album` 会新建一个错相册，照片散到两处，直接违反「只进一个固定相册」。动手前先 `osascript -e 'tell application "Photos" to get name of every album'` 列全，取与口头名对应的真实名字（大小写、中英文不一致时一律以库里为准；拿不准就把列出来的名字给用户选）。只有库里确实没有对应相册时才新建，且用确定的真实名字。
+   - 用一条多句 osascript：import 的返回值直接 add 进相册，别导完库再回头找照片 add：
+     ```
+     osascript \
+       -e 'tell application "Photos"' \
+       -e 'set al to album "RICOH GR3"' \
+       -e 'set imgs to import {POSIX file "...", POSIX file "..."}' \
+       -e 'add imgs to al' \
+       -e 'end tell'
+     ```
+   - **「真增量」必须按照片库现有内容去重，不能只信 seen 文件。** seen 可能为空或与库脱节（别的途径导过、脚本换过、seen 被清）——照 seen 导会把库里已有的照片重复导入、占双倍空间。去重算法与分批导入见 `references/incremental-dedup-from-library.md`。
+4. 内置磁盘守卫：可用空间低于阈值（默认 8G）就跳过本轮并发通知，绝不在磁盘紧张时继续导入。**卡总量可能远大于可用空间（实测 83.5G 卡 vs 37G 可用）**：导入前按扩展名分别统计 JPG 与 RAW 的张数和字节数。先导装得下的 JPG，再把 RAW 按文件大小从小到大分批导，每批前查剩余空间、低于安全线就停，绝不中途爆盘失败。**别把「腾空间／只导部分／这次不导」的选择题甩给用户**——用户明确要「RAW 肯定要导进去，怎么导自己想办法」：自己定分批与安全线，卡上原始 RAW 一张不删（那是原始备份），能导多少导多少，最后如实报出物理上装不全的差额和唯一出路（外接盘／大容量 iCloud 优化存储），而不是先让他拍板。
 5. `StartInterval` 设 120 秒、`RunAtLoad` 为 true。不用 WatchPaths 监听卷挂载——定时轮询足够且更稳。
 
 导入语法：`osascript -e 'tell application "Photos" to import {POSIX file "...", POSIX file "..."}'`，返回 media item id 即成功。
@@ -62,6 +73,7 @@ metadata:
 ## 验证（关键：别污染真实照片库）
 - 验证 import 能力：`screencapture -x /tmp/gr_test.png` 造一张，导进去前后查 `ZASSET` 计数 +1 即通。但 Photos 的 AppleScript `delete` 报 -10000 删不掉，测试图会永久留在库里——这步最多做一次，别反复造。
 - 验证发现+去重逻辑：测试卡造在用户目录（如 `~/Pictures/TESTCARD/DCIM/100RICOH/`），复制一份脚本把 import 换成 echo，连续跑两轮。第一轮应发现新 JPG、跳过 DNG；第二轮应全判为“已导入过”、导 0 张。验证完删掉测试目录和脚本副本。
+- **改扩展名白名单后要连 RAW 一起测**：用户可能要求 JPG 和 RAW 都导，白名单要覆盖 DNG/RAF/NEF/CR2/CR3/ARW/ORF/RW2/PEF/SRW/3FR/X3F 的大小写。测试卡里放 JPG+DNG+RAF+TXT，验证前三种被发现、TXT 被跳过。
 
 ## 坑
 - 别在 `/Volumes` 下 mkdir 造测试卡：普通用户对 `/Volumes` 根目录没有写权限，直接 Permission denied。测试卡造在用户自己的目录。
@@ -69,6 +81,10 @@ metadata:
 - 脚本里别用 `log` 当函数名或变量名：macOS 有 `/usr/bin/log`，未定义的 `log "..."` 会被当成系统 log 命令报 `Unknown subcommand`。用 `echo` 追加日志或另起名字。
 - `grep -qF "$key" "$SEEN"` 在 SEEN 不存在时报 `No such file`；脚本开头先 `touch "$SEEN"`，或 grep 加 `2>/dev/null`。
 - 去重键用「文件名|文件大小」，别只用文件名——换卡后同名文件会漏判。
+- 改完 `~/.gr_autosync.sh` 必须 `launchctl unload` 再 `launchctl load` plist 才生效，光改文件守护进程还在跑旧脚本；随后 `launchctl list | grep grautosync` 确认在跑。
+- 改完先 `bash ~/.gr_autosync.sh` 试运行，卡没插时应输出「无新照片」，确认改动没把脚本写坏；别拿真实插卡当第一次验证。
+- **造测试副本时，务必先确认 import 已被替换成 echo 再运行**（`grep -n 'osascript\|DRYRUN' 测试脚本`）。实测用 sed 替换失败时脚本仍走真实 import，把假图导进了真实照片库；Photos 的 delete 报 -10000 删不掉，最后只能退出 Photos、备份库、手动改数据库才清掉，白折腾。
+- **假图真进了库的清理法**：退出 Photos → 备份 `~/Pictures/Photos Library.photoslibrary/database` → 用 python3 打开 Photos.sqlite，`con.create_function("NSCoreDataTriggerUpdateAffectedObjectValue", -1, noop)` 注册空函数绕过 56 个 Core Data 触发器 → 删 `ZASSET` 主记录，并删所有「列名含 asset 的 INTEGER 关系列」里指向该 Z_PK 的行（实测有 ZADDITIONALASSETATTRIBUTES / ZEXTENDEDATTRIBUTES / ZINTERNALRESOURCE）→ commit → 删 `originals/` 下对应原文件 → 重开 Photos 验证计数。sqlite3 CLI 直接删会报 `no such function: NSCoreDataTriggerUpdateAffectedObjectValue`，必须用 Python 注册函数。
 - Photos 的导入项删不掉：`delete` 媒体项报 `AppleEvent处理程序失败 (-10000)`，按 id 删也报。别把测试图导进真实库指望事后清理。
 - 别拿“等人到场”“给你点击路径自己点”当拖延借口：本用户已把机器和所有密码交出来，明确要求直接弄；账号核对通过就自己点。只有邮箱确实不符、磁盘会爆、或系统授权框的密码输不进去（见上）才是该停的理由。
 - `get entire contents of window 1` 有时返回 0 个元素（窗口状态切换后 AX 树没刷新），别据此判断“读不到元素”。逐层 `UI element N of ...` 访问仍正常：iCloud 服务表在 `UI element 1 of window 1`（group）→ `UI element 13`（滚动区）→ `UI element 1`（表“iCloud服务”）；“照片”复选框是第 1 行 cell 里的第 1 个元素，逐层取到后 `perform action "AXPress"` 可稳定弹出授权框。

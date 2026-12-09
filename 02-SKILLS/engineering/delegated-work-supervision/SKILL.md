@@ -1,7 +1,7 @@
 ---
 name: delegated-work-supervision
 category: engineering
-description: "Use when work must be handed to agents and supervised."
+description: "Use when 要派活/后台/子代理/定时任务或用户催进度。目标式任务、超一回合的活也用。长活后台，主会话陪聊。"
 version: 1.0.0
 license: MIT
 author: Hermes Agent

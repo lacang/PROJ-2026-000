@@ -51,6 +51,19 @@ metadata:
 
 删文件删可重下的，不可再生的先归档再删——顺序反了就是事故。
 
+## 隐藏目录当缓存删之前，先认里面是什么（曾造成事故）
+
+按目录名或“看起来像缓存”删隐藏 dot-dir 会出事。腾空间到目标值附近时，宁可停下来问用户，也不要往没分类过的隐藏目录里扩删。
+
+- `~/.local-node20` 之类是 **Node 运行时 + 全局 npm 包**（Codex CLI 就装在这里），不是缓存。删掉后 `node/npm/npx` 全失效，指向它的 launchd 项也断。判据：`which node npm npx`、`ls ~/.local-node20/bin`、`launchctl list | grep` 看有没有 plist 指进去。
+- `~/.codex` 是 **Codex 配置 + `auth.json` 登录态**，不是缓存。删掉等于退出登录；运行中的旧进程内存里拿不回 token，只能用户本人重新授权。判据：`ls ~/.codex/auth.json ~/.codex/token.json`。
+- 真正可再生的只有 `~/.npm/_cacache`、`~/Library/Caches/*`、pip/cache 这类；别把它们和同级的 dot-dir 一起 `rm -rf`。
+- 通用规则沿用“盘点顺序”第 3 条：**按内容判，不按目录名判**。`ls` 一眼 + 查有没有 auth/token 文件 + 查有没有进程/PATH/plist 指进去，三步都过才删。
+
+删完必须验证工具链仍可用再收工（配置存在≠能用）：`which node npm npx && node -v && <cli> --version`；动过 Codex 就查 `codex --version` 和登录态。验证不过立刻停手，别继续扩删。
+
+照片库这类不可再生素材若要删本地原片，走用户明确选择（删本地、留数据库记录+iCloud）的路径，退出 Photos 后只删 `originals/` 下那一个文件，删完重开 Photos 验记录仍在。
+
 ## iCloud 占位符必须下载成实体才能移动
 
 `*.icloud` 占位符是以 `.` 开头的隐藏文件，直接 `mv` 会被系统撤销——`iCloud Drive/Desktop` 是桌面的双向镜像，移几次都被拉回。正确顺序：`brctl download "逻辑文件名"`（不带前导点和 `.icloud`）→ 等 `ls -lh` 出现真实字节数 → 再 `mv`。全部下完的判据是 `ls -a | grep -c icloud` 为 0。
@@ -216,6 +229,28 @@ while s != 0 {
 只有用户明确指名站点和用途时才做。**不做全量导出**——全量 cookie 等于所有账号的钥匙，落盘即成靶子。规则三条：按域名取、只留内存用完即弃、不写文件不上服务器。
 
 先探清楚再答：Safari 的 cookie 库是明文但常常很小（说明用户日常不用它登录）；Chromium 系的 cookie 是加密的，密钥在钥匙串，`security` 读取会弹 GUI 授权框——屏幕关着时这条路等于卡死。所以先问用户能不能看见屏幕，再定路径。
+
+## 「晚安」＝让设备睡眠：先做完远程活，最后一步才睡
+
+用户说「晚安」不是道别、不是「我要睡了」、更不是停手撤销命令，而是明确指令：**把他的设备调到睡眠状态**。误解成收工会把正在跑的活全撤掉，用户会直接炸。
+
+- **这台 Mac 的远程通道和睡眠是死冲突。** `ssh mac` 走的是 `caffeinate -dimsu` 包着的反向 `ssh -R` 隧道（服务器 2222 → Mac 22）。同一个 caffeinate 既撑着隧道、又按住睡眠不让睡。要真睡必须 `pkill caffeinate` 并退出 Amphetamine；一旦睡着隧道就断，`ssh mac` 连不上，只能等人物理唤醒。所以**凡是要 deep sleep，所有需要 Mac 的远程活（照片同步、刷机、清理、截图）必须在睡眠之前做完，deep 永远是最后一步**；soft 睡眠不打断活，可以在活跑着时用。
+- `osascript -e 'tell application "System Events" to sleep'` 会发睡眠指令，但有活跃 ssh 连接时机器可能暂时不睡，连接一断才真睡。别因为发完指令 ssh 还通就以为没生效、反复发。判据是 `pmset -g assertions` 里 `PreventSystemSleep` 归零、`pmset -g powerstate` 的 IOPMrootDomain 状态。
+- **「所有设备睡眠」实际能操作的只有 Mac 及相连屏幕/相机**：服务器不能睡（睡了 bot 没法回消息），HomePod 本就待机，开发板没有睡眠概念只能断电（别乱断）。把这个边界讲给用户，别假装全睡了。
+- 做成可复用脚本 `~/.goodnight.sh`，**默认 soft：`pmset displaysleepnow` 只睡屏幕、保持系统和 ssh 反向隧道醒着**。用户说「睡眠／晚安／把设备调到睡眠状态」通常指这个——屏幕熄、机器仍可远程调用。`deep`（退 Amphetamine、`pkill caffeinate` 清断言 + System Events sleep）只在明确要「彻底睡眠／断电式睡眠」时才用。把 deep 当默认会掐断 caffeinate 包着的反向隧道、把正在跑的导入/刷机半路打断，用户会炸。参数化 `~/.goodnight.sh soft|deep|status`，默认 soft，每步写 `~/Library/Logs/goodnight.log`。
+- **说完「晚安」但还有远程活在跑/排队时用 soft，并在报告里说明活还在继续**；不要因为「睡眠是最后一步」就把未完成的活掐掉。判断标准是用户意图（熄屏省电 vs 真的断电），拿不准按 soft 走并说明。
+
+## 反向隧道下传脚本：base64 管道，别死磕 scp 和引号
+
+Mac 在 `ssh -R` 反向隧道后面，Photos/导入忙时 `scp` 常 connection reset，重试未必稳。可靠做法是把脚本在本地 base64 编码后经 ssh 管道写过去：
+
+```python
+import base64
+b64 = base64.b64encode(open("local.py", "rb").read()).decode()
+terminal("ssh mac 'echo %s | base64 -D > ~/.remote.py && chmod +x ~/.remote.py' 2>&1" % b64)
+```
+
+shell 引号坑（都曾浪费轮次）：`echo "==="` 经 ssh 到 zsh 会把 `===` 当命令报 `== not found`；execute_code 里 Python 双引号包 ssh 命令、命令里又有双引号会 SyntaxError（外层用单引号或三引号）；heredoc `<<'PY'` 经 ssh 会丢引号导致脚本语法错。复杂脚本一律走 base64 管道。探测加 `-o ConnectTimeout=8`，通道不稳时重试 3～4 次、间隔 2～3 秒。
 
 ## 收尾
 
