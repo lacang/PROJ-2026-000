@@ -27,6 +27,17 @@ grep -oiE '(turnstile|/api/[a-zA-Z0-9_/?=&-]+|otp|resend|sendCode)' account.js |
 - 不能当成功证据：`Resend (60 s)` 倒计时（只是 UI 状态）。
 - 登录页按钮英文 `Send code` / `Resend (60 s)`，`?lang=zh` 下也可能是英文，按中文找按钮会漏。
 
+## 真机 Edge 新实例发码：关掉 Tracking Prevention（已验证可通）
+旧实例被 CDP 反复操作搞坏、发码卡 `Sending`、或验证码核验收尾挂死时，正解是起**全新 Edge 实例**（独立 `--user-data-dir` + 新 CDP 端口，如 9223），原实例不动。做法见 `references/cdp-build-automation.md` 的「换浏览器实例」节。
+
+新实例若无登录态要重走发码登录，此时若发码仍不发请求，抓浏览器控制台会看到精确警告：
+`Tracking Prevention blocked access to storage for https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit`
+根因是 Edge 的跟踪防护拦了 Turnstile 脚本的存储访问，验证框 DOM 挂了（`.cf-turnstile` 存在、`ts:1`）但挑战渲染不出来、token 拿不到，发信请求就不发。
+
+- `--disable-features=TrackingPrevention,TrackingPrevention3` **实测无效**，警告照旧，别用这个。
+- 有效解：改该实例 profile 的 `Default/Preferences`，设 `profile.tracking_prevention = {"enabled": false, "blocking_level": 0}` 且 `profile.cookie_controls_mode = 0`，**先关浏览器再改、改完重启**才生效。重启后警告消失，发码秒成功，本机 `python3 ~/.grlife_readmail.py grlife 4` 即可读到新码（用 `grlife` 参数按发件人筛，别用 `code` 参数——那个读全部邮件）。
+- 判据：发码真成功 = 页面提示"新的验证码已发出，之前那封作废" + 本机读到新时间戳邮件。别只看页面文字。
+
 ## 交给用户操作的正确说法
 1. 用电脑系统浏览器（Chrome / Edge / Safari）打开 `https://grlife.app/account/index.html`，不要用微信/QQ 内置浏览器。
 2. 填邮箱，点 `Send code`，过人机验证（勾选或转圈）。

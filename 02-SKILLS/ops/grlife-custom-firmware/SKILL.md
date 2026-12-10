@@ -27,10 +27,12 @@ metadata:
 ## 边界（先讲清）
 - 只能把固件/胶片**下载到工作台**；刷进相机、读机身码是物理操作，必须用户本人插卡完成，不越界代劳。
 - GRLife 非理光官方，刷机有风险；每轮都提醒用户先备份照片和机身文件。
-- 账号走邮箱验证码（无密码）；验证码要本人从邮箱读给我，不用也不索要密码。
+- 账号走邮箱验证码（无密码），不索要密码；本机取码通道已建好（邮箱 `~/.grlife_readmail.py`、短信 `~/.sms_code.py`），自己读码即可，别让用户本人念码、更别因为一时"收不到码"就停手。
 
 ## 登录与人机验证（Turnstile）——动手前先判断
-**先查登录态能不能复用，能省掉发码就别让用户收码。** 用户极度厌烦反复的人机验证和验证码，每次都先确认能否跳过：Edge cookie 库 `~/Library/Application Support/Microsoft Edge/Default/Cookies` 是 SQLite，列名 `host_key` / `name`（没有 expiry_utc）；若有 `.grlife.app` 的 `grlife_session`，登录态多半还在，直接去构建页，不用发码。查法：
+**卡住先定位卡在哪一步，别把验证码当万能替罪羊。** 收码/登录 → 本机核验 → 生成 → 下载是四个独立环节；进了构建向导之后的卡顿（核验 blocked、生成不出包、下载没反应）与验证码/Turnstile 无关，别回头查邮箱、别反复让人收码。本机邮箱短信都能读，收码从来不是这套流程的卡点。
+
+**先查登录态能不能复用，能省掉发码就别让用户收码。** 用户极度厌烦反复的人机验证和验证码，每次都先确认能否跳过：Edge cookie 库 `~/Library/Application Support/Microsoft Edge/Default/Cookies` 是 SQLite，列名 `host_key` / `name`（没有 expiry_utc）；若有 `.grlife.app` 的 `grlife_session`，登录态**可能**还在，去构建页确认；cookie 存在只说明有登录痕迹，不等于服务端 session 还有效，是否真登录一律以构建页显示「我的账户」为准。别只凭 cookie 未过期就向用户断言「登录态还在、不用验证码」——实测服务端 session 已失效时页面会显示「登录」，cookie 仍在库里；这种时候还要重新发码，只能让用户本人收码。查法：
 `python3 -c 'import sqlite3,os; p=os.path.expanduser("~/Library/Application Support/Microsoft Edge/Default/Cookies"); c=sqlite3.connect("file:"+p+"?immutable=1",uri=True); print(c.execute("select host_key,name from cookies where host_key like \"%grlife%\"").fetchall())'`
 cookie 不在或过期才走发码，别一上来就发码找用户要码。
 
@@ -91,6 +93,11 @@ GRLife 用 Cloudflare Turnstile 守三个动作：**发邮箱验证码、构建�
 - 文件输入框在登录前 disabled，别在没登录时反复尝试导入。
 - 胶片库依赖机身码，机身码依赖已刷固件——顺序是固件→刷机→读码→胶片，不能跳。
 - 用户要的是“最新版”：GRLife 更新后先判断是不是只要 `GRLPRO.GRP`，是就只发那个文件；要重构建时官方 BIN 仍用相机当前版本那份（除非用户同时把相机升了官方固件）。
+- 用户说“固件又更新了，直接把文件拷进去”时，先拿更新邮件/blog 报的版本号跟本机下载目录里缓存的包对一下：刚到的更新邮件就是最新版，别拿缓存的旧版包去覆盖卡。版本以邮件/官网现查为准，不以下载目录里现成的包为准。
+- 有的更新邮件明说“仅更新 App 和边框包、已刷该固件的相机无需重刷”（换 `GRLPRO.GRP` + `FRAMES.GFP`）。即便如此，这两个新文件仍要在固件商店走「重新生成」才能拿到——即登录 + 导入原厂 BIN + 生成下载 ZIP，再从 ZIP 里取 App/边框包覆盖卡的 `GRLIFE/` 目录，保留 `FILMS.GRF`/`FILMS.GRB`。别以为“只换 App”就能跳过商店直接找单个文件。
+- 登录页停在 `Sending…` 或出现 `Try again`/`Cancel` 时不要去邮箱翻验证码——那是 Turnstile 没过、发信请求根本没发出，邮箱里不会有码。按 `references/login-and-turnstile.md` 换真实浏览器过验证，别在 IMAP 读码脚本上耗轮次。
+- 用户说"换个浏览器/卡你妈的验证码/邮箱短信电脑上都能读到"是明确的工作流指令，不是情绪话：别再在同一个卡住的浏览器实例上反复试发码，也别让用户念码（本机 `~/.grlife_readmail.py` / `~/.sms_code.py` 自己读）。"换浏览器"的落地做法是起一个**全新实例**：独立 `--user-data-dir` + 新 CDP 端口（如 9223），原实例不动——实测旧实例发码一直 `Sending`、新实例秒发成功。新实例首次要先关 Edge 的 Tracking Prevention，否则 Turnstile 脚本被拦、发码请求根本不发；详见 `references/login-and-turnstile.md` 与 `references/cdp-build-automation.md`。
+- 账户页显示"你已经登录了"**不能单独作数**：它可由 localStorage 的 `grlife.account-hint.v1="in"` 驱动，实测出现"账户页显示已登录、但浏览器级 `Network.getAllCookies` 里没有 grlife 会话 cookie、构建页 `loginGate` 仍在且 `planRailNext` disabled"的假象。真登录以构建页能否推进（导入框 enabled、gate 关闭）为准，别只信账户页文案或 localStorage hint。
 - 30M+ 的固件包从 Mac scp 回工作台可能超时，但往往已传了部分；重跑一次 scp 即可补齐，再用 SHA-256 核对源与目的一致。
 - 登录页按钮是英文 `Send code` / `Resend (60 s)`，`?lang=zh` 下也可能是英文；按中文“发送验证码”找按钮会找不到。
 - 页面出现 `Try again` / `Cancel` = Turnstile 验证失败的重试 UI，不是发送成功。
@@ -103,5 +110,13 @@ GRLife 用 Cloudflare Turnstile 守三个动作：**发邮箱验证码、构建�
 - 构建请求 patch-data 一直挂着不动，先查是不是没导入理光原厂 BIN：GRLife 是「拿原厂固件联网生成定制固件」，构建页必须先导入 `fwdc239b.bin` 才会发起补丁请求；没有它就一直卡在 patch-data，跟登录态、Turnstile 无关。子 Agent 曾因此空等 17 分钟被中断。先确认相机当前底层版本对应的原厂 BIN 在手（Mac 全盘可能没有，需向用户要或从理光官网按 `gr3_v2xx.zip` 规律下），再走构建。
 - 用户 Mac 的真机 Edge 开了 CDP 端口 9222（`http://127.0.0.1:9222/json`），连 WebSocket 要带 `origin="http://127.0.0.1:9222", suppress_origin=True` 否则 403。CDP 在这台真机浏览器上能登录、填表、点按钮（填 input 用 `Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el,v)` 再 dispatch input 事件），不必非走 agent-desktop；agent-desktop 常误报 offscreen 点不动。本条「CDP 过不了 Turnstile」指容器内 headless 浏览器，用户真机 Edge 上的 CDP 不受此限。
 - 本机取码通道已建好（见 mac-local-verification-code-capture）：邮箱验证码 `python3 ~/.grlife_readmail.py grlife 3`，短信验证码 `python3 ~/.sms_code.py <关键词> 2`，iCloud 短信转发 + QQ IMAP 都实测通。上面「本地 Mail 没账号、邮箱验证码读不到」那条旧结论已失效，别再照搬。
+- 验证框渲染失败（`.turnstile-widget` 空、页面提示「人机验证遇到网络问题，正在自动重试」）时点「重试」没用——框根本没渲染，没有可过的挑战；整页 `Page.reload` 重置向导后验证框会重新渲染，但会同步重置向导、且实测可能把页面从「我的账户」打成「登录」丢掉登录态，别死磕重试按钮，也别把 reload 当无损恢复手段，详见 `references/cdp-build-automation.md`。
+- 真机 Edge 在后台（`visibilityState=hidden`）会节流 JS 定时器并吞掉 CDP 输入，生成计时器会假停；保持 tab active + Edge 前台，并用两次间隔采样确认计时器在走，详见 `references/cdp-build-automation.md`。
+- 计时器在走 ≠ worker 真在算：计时器是页面 JS 定时器，底层编译进程被饿死它也照走。生成远超正常 1–3 分钟、卡在几百秒仍不出包时，先查 Mac 主机 CPU 争用：`ps -Ao pid,pcpu,etime,comm | sort -k2 -rn | head`（macOS `ps` 不支持 GNU 的 `--sort`，会报 illegal option，用 `-Ao` 再管道 `sort -k2 -rn`）。看有没有模拟器、跑飞 Python、旧 Agent 等无关进程各占 ~90% CPU——双核 i5 上两个 90% 进程能把 Edge renderer 压到个位数，本机封包饿死、计时器假走。停掉无关进程再重跑，别拿「计时器在动」当继续等的依据，详见 `references/cdp-build-automation.md`。
 - 构建页核验停在“正在读取并核验原厂固件…”时，先分辨真卡还是假卡：注入的**真实** BIN（CDP `DOM.setFileInputFiles` 指向磁盘上真实存在的 `fwdc239b.bin`）配 `change`/`input` 事件，实测能过核验（30M 要算 SHA-256，等 2–3 分钟），别十几秒就判卡死；只有注入的假文件/空壳 File 才会让 `arrayBuffer()` 挂起。核验通过看 `sourceDetails`（“已通过原厂固件核验，文件没有上传”）和 `buildReadiness` 的 `data-state=ready`，别看按钮 enabled 与否。完整 CDP 操作步骤见 `references/cdp-build-automation.md`。
+- 核验还会**彻底挂死**，与"算得慢"是两回事，别用等 CPU 的办法硬等：注入真实 BIN 后 `buildReadiness` 长期停在 `blocked`、文案卡在"正在读取并核验原厂固件…"不推进，主机 CPU 闲、没有任何 GRLife 核验子进程在跑，点 `retryBuildPreflight` 反而变成"请重新导入原厂固件并通过本机核验"且 FILES=0，重导 BIN 仍卡。这是网页本机核验的前端 Promise 挂住，不是收码、不是 Turnstile、也不是 CPU 饿死；先抓浏览器 Console/Network 报错定位，别在重导/收码上空转，也别把这种未解决状态汇报成"已生成成功"。详见 `references/cdp-build-automation.md`。
+- reload 后账户页一时显示"登录"不等于真掉登录态：等渲染完成、多读几个 grlife 账户 tab，若出现"我的账户"+"你已经登录了"就是好的，别急着重新发码让人收码。
 - CDP `Runtime.evaluate` 从完整消息取 `value` 是 `msg["result"]["result"]["value"]`（两层 result）。若写成先 `res=msg["result"]` 再 `res.get("result").get("result").get("value")` 就多套一层，全返回 `None`——看着像页面主线程卡死、连 `location.href` 都读不到，其实是自己取值多套了一层。遇到“所有 evaluate 都返回 None”先核对取值深度，再怀疑页面。
+- **核验 ready 后 `planRailNext`（「下一步：生成固件 →」）合成事件链点不动、step 停在 03、生成按钮一直 disabled**：根因是该按钮常在视口外（`getBoundingClientRect().y > innerHeight`，实测 y=1091/vh=671），合成链和按旧坐标发的 `Input.dispatchMouseEvent` 都点空气。解法：`scrollIntoView({block:'center'})` 后**实时重读** rect 中心，确认 `0 < cy < innerHeight` 再发 `Input.dispatchMouseEvent(mousePressed/mouseReleased)`；点完 step 立刻进 04、生成按钮解禁。生成按钮同理用真实坐标点。
+- **可复用脚本与命令清单已落盘**：`/opt/data/workspace/04_Assets/GR3-GRLife/scripts/`（v2_guard / v3_resume / v4_probe / v5_reclick / verify / copy_to_card + `README-复用说明.md`）。下次再生成固件先读那份 README 照顺序敲，脚本顶部「复用前必改」注释标了要改的参数，别凭记忆重写。
+- **一条已实测走通的端到端链（2026-12-10，全程 CDP 9222 老实例，登录态复用不用发码）**：pro.html step01 选 GR3+Standard → `planRailNext` 推进到 03 → `DOM.setFileInputFiles` 导**真实原厂** `fwdc239b.bin` + 派发 input/change → 保持前台（osascript activate + `Page.setWebLifecycleState active`）等约 60 秒核验到 ready（`原厂固件已核验，当前方案通过本机预检。`）→ 勾四声明（合成链）→ `planRailNext` **真实坐标点击**进 04 → 真实坐标点 `buildFirmwareButton` → 等约 185 秒（Edge renderer ~87% CPU 真在编译）出 `blob:` 链接 → 浏览器级 WS `Browser.setDownloadBehavior` + 点 `downloadFirmwareBin` → zip 落盘。验包：`build-receipt.json` 的 `candidate_sha256` = README 声明 = 实测成品 BIN，三处一致才算真包；`source_sha256` 应等于导入的原厂 BIN。生成的版本以网站当时为准（12-10 凌晨 2.7.3、当晚 2.8.4），别预设版本号，也别把「没生成出预设版本」当失败。

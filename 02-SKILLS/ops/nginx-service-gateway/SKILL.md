@@ -129,6 +129,17 @@ location /research/ {
 
 `scp` 目标用 `/root/` 不用 `/tmp/`：`/tmp` 里的同名异物会让 `scp` 报 `dest open ... Permission denied`，看着像网络或权限问题。远端执行长脚本一律落盘再执行（`scp` 过去 → `ssh 'python3 /root/x.py'`），多行 python 内联进 ssh 双引号里，转义必错。
 
+## 免密导航（用户独占、不分享链接时）
+
+用户说「链接不分享给任何人、就自己用、看到登录框就烦」时，默认**全免密**：不设 Basic Auth、不加前端 gate、导航页里不写任何账号口令。这是他个人的稳定偏好，别按「自用就认了 IP + 口令」那套默认给他加框；把公网可达的风险**一次说清**即可，他已知情接受，不要反复拿安全劝他加密码（见铁律 7）。
+
+- 导航页做成单个静态 HTML，深色卡片、手机竖屏单列；每张卡片背后先 curl 探活（铁律 1），打不开的标注状态但不删。
+- 从原门户页改样式时，**删掉整套 JS 锁**：遮罩层、`body` 的 `locked` class、`var KEY`、`localStorage` 记忆、相关 CSS/script 全部移除，`body` 不带 `class=locked`。desc 只写功能，url 只写路径或端口，绝不写凭据。
+- 若导航页占用了原首页路径，把原首页（如收音机 PWA）挪到它自己的端口，卡片指向该端口，别让功能丢失。
+- 去 nginx 鉴权：注释掉目标 location 的 `auth_basic` 与 `auth_basic_user_file` 两行，`.htpasswd` 文件留在磁盘不动（只是不再引用），备份配置 → `nginx -t` → `reload`。验收看两条：该路径 200 **且响应头无 `WWW-Authenticate`**。
+- 改完仍 401 的是应用自己的凭据（WebDAV 的 rclone、控制台登录页），不是网页口令，保留并在交付时点名——判据见「删了 auth_basic 仍有 401」那条坑。
+- 验收别只信派出去那条线的自述或报告，自己 curl 一遍首页敏感词计数与关键入口状态码（见 `delegated-work-supervision` 铁律三）。
+
 ## 前端「连线解锁」（用户点名要的形态）
 
 后端一律不设口令；页面加载时若无本地标记，就在 `body` 上挂 `locked` class 显示遮罩；口令校验在前端做，成功后写 `localStorage`，刷新不再问。

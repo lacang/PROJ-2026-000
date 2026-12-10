@@ -185,7 +185,7 @@ killall Finder
 
 屏幕关着、人不在旁边时，`ssh mac 'screencapture -x /tmp/s.png'` 仍然能截到真实屏幕（前提是 `sshd-keygen-wrapper` 已获「屏幕录制」权限），拉回来用视觉看一眼就知道现在哪个窗口在前、面板停在哪个分类、终端有没有留着一个「按回车关闭」。这比让用户描述屏幕快得多，也是判断“他到底点没点”的唯一可靠办法（比 `defaults read` 更直接：改没生效和没改过，返回值一样）。
 
-但从 ssh 会话里**点不了界面**：`osascript` 走 `System Events` 会报 `不允许辅助访问 (-1728)`，那需要另一项「辅助功能」权限，且给完也得用户点一次。所以凡是 GUI 独占的开关（iCloud「桌面与文稿」、隐私授权），正确姿势是三步：
+`osascript` 走 `System Events` 点界面会报辅助访问错误（-1728 / -25200），需要「辅助功能」权限且得用户点一次授权；**但这不代表 ssh 点不了界面**——CoreGraphics 的 `CGEventPost(.cghidEventTap)` 在 HID 层发事件，实测在这台 Mac 上从 ssh 免辅助权限就能点击和打字，完整做法见 `mac-gui-remote-control`。不过 GUI 独占的系统开关（iCloud「桌面与文稿」、隐私授权弹窗）有系统级确认门槛，正确姿势仍是三步：
 
 1. `open "x-apple.systempreferences:com.apple.preferences.AppleID"` 把面板送到正确的分类（`com.apple.preference.icloud` 在 macOS 12 上常被忽略，会停在上次那页）
 2. `screencapture` + 读图确认落在哪一页
@@ -235,6 +235,10 @@ while s != 0 {
 用户说「晚安」不是道别、不是「我要睡了」、更不是停手撤销命令，而是明确指令：**把他的设备调到睡眠状态**。误解成收工会把正在跑的活全撤掉，用户会直接炸。
 
 - **这台 Mac 的远程通道和睡眠是死冲突。** `ssh mac` 走的是 `caffeinate -dimsu` 包着的反向 `ssh -R` 隧道（服务器 2222 → Mac 22）。同一个 caffeinate 既撑着隧道、又按住睡眠不让睡。要真睡必须 `pkill caffeinate` 并退出 Amphetamine；一旦睡着隧道就断，`ssh mac` 连不上，只能等人物理唤醒。所以**凡是要 deep sleep，所有需要 Mac 的远程活（照片同步、刷机、清理、截图）必须在睡眠之前做完，deep 永远是最后一步**；soft 睡眠不打断活，可以在活跑着时用。
+
+- **反向隧道可能整个死掉，且只能 Mac 侧重建。** 判据：容器 `ss -tlnp | grep 2222` 和跳板机 `ss -tlnp | grep 2222` 都没有监听、也没有 `ssh.*2222`/`autossh` 进程 → 隧道已断，不是容器配置问题。此时 `ssh mac` 报 `channel 0: open failed: connect failed: Connection refused` / `stdio forwarding failed` / `Connection closed by UNKNOWN port 65535`。隧道由 Mac 发起 `ssh -R`，从服务器或跳板机侧拉不起来；别在跳板机上反复试，直接告诉用户需要在 Mac 侧重连（或等 Mac 侧守护拉起），并说明这期间所有需要 Mac 的活都做不了。
+- **手动 `while true` 循环维持的隧道重启后不会自己回来，第一天就配 launchd 开机自启。** 常见形态是 `caffeinate -i bash -c 'while true; do ssh -R 2222:localhost:22 -N tunnel@<跳板机>; sleep 3; done' </dev/null >/tmp/tunnel.log 2>&1 & disown`——网络抖动它会重连，但 Mac 一重启进程就没了，不自愈。用户默认以为隧道会开机自启；设隧道时就把 launchd plist 一起装好，别等他重启后问「为啥不自启」。通道没通之前，所有需要 Mac 的活（截图、GUI、CLI、照片、刷机）都做不了。
+- **区分两种死法：会话在但端口没转发 = key 不匹配。** 跳板机上看得到 `tunnel@` 会话、`ps` 里有 `ssh -R`，但跳板机 `ss -tlnp | grep 2222` 无监听 → 登录成功了、`-R` 转发被拒，根因常是 Mac 侧循环实际用的私钥与跳板机 `/home/tunnel/.ssh/authorized_keys` 里授权的不是同一把（注释 `hermes-mac` vs `hermes-tunnel` 这类身份不一致就是信号）。做法：先比对 Mac 侧 `~/.ssh/*.pub` 与跳板机 `authorized_keys` 的指纹/注释，再定换哪把 key 重连；先 kill 跳板机上的僵死 tunnel 会话，否则旧会话占着、新循环进不来。只有「会话和 2222 监听都没有」才是整条隧道断了（上一条）；会话在、端口不在，别按整条断了处理。
 - `osascript -e 'tell application "System Events" to sleep'` 会发睡眠指令，但有活跃 ssh 连接时机器可能暂时不睡，连接一断才真睡。别因为发完指令 ssh 还通就以为没生效、反复发。判据是 `pmset -g assertions` 里 `PreventSystemSleep` 归零、`pmset -g powerstate` 的 IOPMrootDomain 状态。
 - **「所有设备睡眠」实际能操作的只有 Mac 及相连屏幕/相机**：服务器不能睡（睡了 bot 没法回消息），HomePod 本就待机，开发板没有睡眠概念只能断电（别乱断）。把这个边界讲给用户，别假装全睡了。
 - 做成可复用脚本 `~/.goodnight.sh`，**默认 soft：`pmset displaysleepnow` 只睡屏幕、保持系统和 ssh 反向隧道醒着**。用户说「睡眠／晚安／把设备调到睡眠状态」通常指这个——屏幕熄、机器仍可远程调用。`deep`（退 Amphetamine、`pkill caffeinate` 清断言 + System Events sleep）只在明确要「彻底睡眠／断电式睡眠」时才用。把 deep 当默认会掐断 caffeinate 包着的反向隧道、把正在跑的导入/刷机半路打断，用户会炸。参数化 `~/.goodnight.sh soft|deep|status`，默认 soft，每步写 `~/Library/Logs/goodnight.log`。

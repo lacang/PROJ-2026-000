@@ -64,6 +64,14 @@ metadata:
 npm i -g --allow-scripts=pkgA,pkgB,pkgC <主包>
 ```
 
+## 桌面客户端需求：给原生 .app，别拿网页版/CLI 顶
+
+用户说「桌面客户端」「在我 Mac 上装一个 X」，要的是能双击的原生 app，不是 web、不是命令行、不是 SSH 隧道。用户会明确拒绝网页版替代，别主动推。
+
+- 先确认官方桌面版是否支持目标机（芯片 + macOS 版本），不支持再找社区版，不要默默退回 CLI 或 web。
+- 大文件下载失败别当死结，按 `references/desktop-client-install.md` 探源 + 裸连，几十 MB 到几百 MB 的包都能拿下。
+- 装完自己截图核实桌面图标和打开的窗口，别让用户自己看。
+
 ## 验证：不看 --version，跑一个真实任务
 
 只看到 `added N packages` 或版本号 = 没装好。在空目录里派一个自验证的小活：

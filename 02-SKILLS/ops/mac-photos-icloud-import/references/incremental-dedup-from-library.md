@@ -36,6 +36,8 @@ missing = [f for f in card_files if os.path.basename(f) not in allname]
 
 ## 批量导入：分批 + 后台 + 日志
 
+完整可直接复制的脚本见 `scripts/gr_autosync_library.py`——按库真增量、JPG/RAW 分层、磁盘守卫、完成弹窗都接好了，复制改几行参数即可，别手搓解析逻辑再踩列位坑。
+
 一批 40 张拼成 `POSIX file "路径"` 列表，一条 osascript 导入并直接 add 进相册：
 
 ```python

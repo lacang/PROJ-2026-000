@@ -185,6 +185,8 @@ python3 -c "import json;print(json.load(open('$HERMES_HOME/gateway.pid'))['pid']
 tail -2 $HERMES_HOME/gateway-starts.log                          # 应多一行时间戳
 ```
 
+**坑：`hermes gateway restart --yes --detach` 可能不换 PID**（这个 s6 部署上实测加了 `--detach` 网关纹丝不动，PID/generation/epoch 全没变）。要真正重启用不带 `--detach` 的 `hermes gateway restart --yes`，再用上面三连判据确认 PID 变了、epoch 递增、微信重新握手（`gateway status` 里平台 `updated_at` 更新）。别因为命令返回 0 就以为重启成功——**永远以 PID/启动时间为准，不以退出码为准**。
+
 ### 改语言（需要重启的那类配置）
 
 ```bash
@@ -394,7 +396,7 @@ ps -eo pid,pcpu,rss,etime,args --sort=-pcpu | head -6
 2. **失败绝不写状态。** 状态文件存的是「上次确认过的事实」，查询失败时保留旧值。用空结果覆盖一次就把历史基线冲掉，此后新旧对比全部失真，而且看不出来。落盘写成 `keep = 新值 if 新值 else 旧值`。
 3. **cron 的网络环境与你手跑时不同。** 代理变量、PATH 平时由交互 shell 带上，cron 里没有；国内直连境外 API 就是超时。在封装脚本里显式 `export HTTPS_PROXY=...`，别指望继承。**修好的判据不是「我手动跑通了」，而是「清空所有代理变量后跑通」**：`env -u HTTPS_PROXY -u HTTP_PROXY bash wrapper.sh`。
 
-`cronjob_manage` 的 `script` 只接**文件路径，不接参数**（传 `x.py --quiet` 会报 `Script file not found: .../x.py --quiet`）。开关写进一个 5 行 `.sh` 封装：`cd <dir> && export 代理 && exec /usr/bin/python3 scripts/x.py --quiet`。
+`cronjob_manage` 的 `script` 只接**文件路径，不接参数**（传 `x.py --quiet` 会报 `Script file not found: .../x.py --quiet`），而且路径**必须是相对 `/opt/data/scripts/` 的文件名**（如 `session_auto_retire.py`），传绝对路径会报 `Script path must be relative to /opt/data/scripts/`。开关写进一个 5 行 `.sh` 封装：`cd <dir> && export 代理 && exec /usr/bin/python3 scripts/x.py --quiet`。
 
 验收一句话：**这个任务上次真的跑成了吗？** 如果答案只能靠「用户最近没抱怨」推断，说明告警没做对。空输出型任务的全部价值在于「该出声时一定出声」，测它的办法是**故意让它失败一次**（断网、清代理、改错 URL），看它有没有喊。
 
@@ -438,6 +440,24 @@ hermes config get compression.threshold_tokens      # 必须回读，写进去�
 - **它是会话层以“用户消息”身份注入的，网关会把它发到聊天里**，于是用户的问题变成“你给我发的这个报错是什么”。别去 `cron/deliveries.db`、`sessions.json`、`logs/gateway.log` 里找——那几处都没有记录；去 `state.db` 的 `messages` 表取最近 `role='user'` 的行，原文就在里面（SQL 见 `references/state-db-notes.md`）。先答“这是什么”，再答“为什么”。
 - 机制是**每轮都压、压完立刻再超**：一轮里连读几十 KB 工具输出，压到阈值以下后下一条工具结果又把它顶回去，连续几次被判“压了也没用”，退化为确定性兜底、摘要质量下降。此时继续追问只会越压越乱。
 - 处置顺序：① 明确告诉用户这是提示不是故障；② 建议 `/new` 开新会话，**并先把接续卡写成“新会话开场就能接上”再让他发命令**；③ **不要抬用户定的阈值**——他定多少就是要切多少；④ 治本在单轮取证纪律：`execute_code` 里过滤后只 `print` 窄切片（几行、几个字段），查 300 字符的答案不需要 1 万字符的证据。
+
+### 会话陷进压缩死循环、消息被丢弃（“conversation moved, so it was dropped”）
+
+用户报“发消息过去不回话”，日志里出现 `unknown_execution: the conversation it was queued for moved, so it was dropped`。**这不是一种病，是三种，先分清再动手**：
+
+| 现场 | 判据 | 处置 |
+|---|---|---|
+| 网关重启时正在跑的一轮被 fenced 成 `unknown`，卡住会话 FIFO | 日志 `paused: unknown_execution`；`session_admissions` 有 `status='unknown'`；后续真人消息全挡，主动 `hermes send` 不受影响 | 备份后 `hermes sessions discard <sid> --yes`（见常见误判） |
+| 网关进程卡死 | `active_agents` 异常 / 进程无响应 | 重启（步骤 7） |
+| **僵尸会话压缩死循环**（本小节） | admissions 全 `terminal`、`active_agents=1` 看着正常，但 `sessions.api_call_count` 到千级、`compression_ineffective_count>=2`、日志满屏 `Compacting context`；每次压缩迁移 conversation，排进来的消息被 dropped | 软归档该会话，让下一条消息进干净新会话 |
+
+**不要靠“再重启一次”治第三种**——重启只会再制造一次 `conversation moved` 丢消息，僵尸会话还在。
+
+**数据模型要点（查之前先知道）**：`compression_count`（真实压缩次数）只在内存的 `agent.context_compressor` 上，**不落库**；落库的是 `sessions.api_call_count` 和 `sessions.compression_ineffective_count`（后者正是“压了也没用”的次数，`>=2` 即会话报废）。判定超长会话只能靠落库这两个字段，别去库里找 `compression_count`。
+
+**硬护栏（最重要的一条）**：归档/结束一个会话前，必须确认它**没有任何未结算 admission**（`status IN ('started','queued','unknown','pending')`）。在活跃 turn 上动会话，正是 `conversation moved` 丢消息的成因——用防护去修防护会再制造一次同样的故障。pinned、非 IM 来源（cron/subagent 的长会话是正常的）也不碰。
+
+**处置**：软标记而非删除——写 `ended_at` + `end_reason` + `archived=1` + `auto_archived=1`，保留数据并留 `--rollback` 路径，用户下一条消息自然进新会话。完整脚本设计、阈值、护栏、六类测试用例见 `references/zombie-session-retirement.md`。
 
 ## 步骤 15：隔夜交接——用户问“昨晚发生了什么”
 
@@ -583,6 +603,7 @@ curl -s -m 15 -x http://127.0.0.1:7890 -w 'proxy=%{http_code}\n' https://api.tel
 - `references/state-db-notes.md` —— `state.db` 关键表与可直接用的 SQL（会话模型、用量成本、cron、FTS），含**隔夜复盘**用的 `cron/executions.db` 查询
 - `references/usage-accounting.md` —— 回答“今天用了多少 token / 花了多少钱”：三个数据源各自的边界、能与不能做的对账、成本估算的偏差口径
 - `references/disk-space-reclaim.md` —— 磁盘被堆满后安全腾空间：按目录 du 找大头、备份按保留策略只留 N 份、删前 grep 引用、删后核对在用产物、root 属主备份走宿主机、达标留缓冲
+- `references/zombie-session-retirement.md` —— 僵尸会话（压缩死循环吞消息）的判据、落库字段、软归档防护脚本、硬护栏与六类测试用例
 - 同门技能 `agent-runtime-observability` —— 要把这些数上墙成看板/状态屏时，字段设计与图形选型在那里（含可跑的采集脚本）
 - `references/model-connectivity-probe.md` —— 单次低 Token 的模型连通性探针脚本 + 十条硬规则（要验证“这个 provider 到底能不能答”时看这个，别临场写）
 
@@ -608,6 +629,7 @@ curl -s -m 15 -x http://127.0.0.1:7890 -w 'proxy=%{http_code}\n' https://api.tel
 | 用户要“把‘↪ 已重定向’那个提示关掉” | 关掉抢占/打断能力，或去改 `busy_input_mode` | 那是 busy ack 通知气泡，kill switch 是 `HERMES_GATEWAY_BUSY_ACK_ENABLED=false`（等价 `display.busy_ack_enabled`）；写进 `.env` 下一回合生效、改 config 要重启；打断照常处理，只是不弹提示 |
 | `install out of sync` | 安装坏了 | 缺构建工具，属告警不属故障 |
 | 微信“你发的能收到、我发的没回音” | 腾讯侧故障 / 重绑扫码 | 网关重启时正在跑的一轮被 fenced 成 `unknown`，卡住会话 FIFO：后续真人消息全被挡、不生成回复，而主动 `hermes send` 不受影响，所以表现为单向。判据：`gateway.log` 有 `paused: unknown_execution`，`state.db.session_admissions` 里该 session 有 1 条 `status='unknown'`。修复：备份 `state.db` 后 `hermes sessions discard <sid> --yes`（官方入口，结算卡单、不重放输入），队列随即流转。别去动腾讯侧或重绑扫码 |
+| 报 `unknown_execution ... conversation it was queued for moved ... dropped` | 又是个 unknown 卡单，discard 就好 | 也可能是会话跑了两天、`api_call_count` 上千陷进压缩死循环：admissions 全 terminal、没有 unknown，discard 无处下手。看 `sessions.api_call_count` / `compression_ineffective_count` 和日志里 `Compacting context` 的频次；处置是软归档换新会话，且绝不能碰有未结算 admission 的会话。见步骤 14 与 `references/zombie-session-retirement.md` |
 | 自愈脚本报“会话代次错位 gen!=rev”、要 reset 会话 | 真错位，收尾就好 | `generation` 与 `revision` 是两个独立的乐观锁计数器，不是必须相等的镜像；`gen=rev+1` 恰是 turn 执行中、revision 尚未结算的**正常活会话**（含正在回复用户的那个）。照此收尾等于每轮巡检都杀活跃会话。判卡单只认 `session_admissions.status='unknown'`，用官方 `hermes sessions discard <sid> --yes` 结算，别自己 UPDATE sessions。详见 references/state-db-notes.md |
 | 自愈/告警脚本里 `docker exec hermes-gateway ... hermes <cmd>` 报 `unsafe_control_path (... is owned by uid 999)` | 网关坏了 / 要 chown 目录绕过 | `docker exec` 默认以 root(uid 0) 进容器，而 `$HERMES_HOME=/opt/data` 属主是 hermes(uid 999)，`gateway_runtime_discovery._private_node` 要求控制路径 uid == 当前 uid 才放行。给**每条** `docker exec` 加 `--user hermes`（告警 `hermes send` 与结算 `hermes sessions discard` 都要加）。别 chown 目录绕过——会破坏整个容器权限模型 |
 | 手工注入假会话验证 `hermes sessions discard` / 自愈闭环，报 `session_read_only` | 假会话是坏数据、换个姿势再注入 | 真会话带 owner 与历史挂载字段，手写的假会话缺这些，`--user hermes` 也过不了挂载校验；它只能验到「检测层认不认 unknown」，验不了「结算成没成功」。要验真实闭环就在真会话里注入 `unknown`；否则明说只验到检测层，别宣称端到端通过 |

@@ -20,6 +20,8 @@ GET /api/v1/xiaohongshu/app_v2/get_image_note_detail?share_text=<urlencode 短�
 ```
 
 - 响应里 `data.data[]`，第一项可能包一层 `note_list[]`——**两种结构都要处理**，否则解析不到会误判"接口没数据"。
+- **2026-12-11 坑**：`app_v2/get_*_note_detail` 传短链/`share_text`/`note_id` 都可能全部返回 HTTP 400（请求失败、不扣费），此时别在 app_v2 上瞎试参数。改用 `GET /api/v1/xiaohongshu/web_v3/fetch_note_detail?note_id=<id>&xsec_token=<token>`（两个参数都必填），数据在 `data.data.items[]`，笔记字段在 `items[0].note_card`（title/desc/user/interact_info/tag_list/video.capa.duration/time）。
+- `xhslink.com/o/` 或 `xhslink.cn/o/` 短链用**移动 UA**（iPhone Safari）裸连 302 可解析出 note_id 和完整 xsec_token；桌面 UA 会落到 `/login?redirectPath=...` 拦截。`social_fetch.py` 目前只走 app_v2，遇到 400 需手动走上面的 web_v3 兜底。
 - 返回 `code:200` 且 `message: ...will incur a charge` 是正常的（会计费），不是错误。
 - 视频笔记标题/正文在 `title` / `desc`（或 `share_info.content`），时长在 `video_info_v2.capa.duration`（秒）。
 
