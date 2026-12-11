@@ -320,6 +320,36 @@ curl -s https://<base_url>/v1/models -H "Authorization: Bearer $KEY" \
   `["text","image"]` 才是能读图。**不要凭模型名、凭印象、凭"它家没有视觉模型"这种外部记忆下结论**——同一个家族里常有某个档位支持、某个档位不支持，而且会随版本变。曾经因为凭印象断言"主模型是纯文本"，用户一句反问才去查文档，结果 `input_modalities` 明写着 `image`。**凡是断言模型能力（视觉、推理强度、上下文长度），先查这个接口，再开口。**
 - **语音是另一条路**：本地转写（whisper 一类）把语音变文字再交给文本模型，对纯文本模型同样有效，且不依赖云端能力。用户已有的转写依赖可以顺带复用（复刻链路装的那套就是）。
 
+### 图片分析（vision_analyze）超时 / 返回空正文——查 auxiliary.vision 路由
+
+`vision_analyze` 超时把 turn 卡死，根因几乎不是工具坏了或图太大，而是 `auxiliary.vision` 走 auto-detect、回落到主对话 provider 的模型。带 thinking 的对话模型做视觉会空转：要么拖到 120s 超时，要么思考吃光 `max_tokens` 返回空正文。
+
+判据：日志里 `Vision auto-detect: using main provider <名> (<模型>)` 紧跟着 `Auxiliary vision ... timeout` / `fallback exhausted` 就是它。
+
+修法（配置层，不动源码）——写专用视觉 provider + 生效的 `auxiliary.vision` 块，把视觉锁到实测能读图的模型：
+
+```yaml
+providers:
+  <视觉provider名>:
+    base_url: <能读图的端点>/v1
+    key_cmd: cat <本机凭据文件>   # key_cmd 读文件，不写明文
+    model: <实测模型名>
+auxiliary:
+  vision:
+    provider: <视觉provider名>
+    model: <同一个模型名>
+    timeout: 40
+    reasoning_effort: none   # 关思考，否则正文被吃空
+```
+
+显式指定 provider/model/base_url 即绕过 auto-detect 回落链，不再碰主对话模型。
+
+候选模型必须先实测：`input_modalities` 含 `image` 只是必要条件。发一张已知图 + 短问题（如"只回答歌名两个字"）+ 小 max_tokens，同时看**耗时**与**回答是否正确/非空**；返回快但正文空 = thinking 吃预算，淘汰。跨 provider 也测——别假设某家"更快"，实测有家的视觉模型 45s 超时，比原方案还慢。
+
+验证用独立新进程 `hermes -z "用 vision_analyze 分析 <已知图片> 说出内容"`，grep `agent.log`：`vision_analyze completed (Ns)` 且秒级、`Vision auto-detect ... <对话模型>` 与 `120s timeout` 消失；连跑三次都秒级且读对才算稳。
+
+坑：`load_config()` 按文件签名缓存，改 config.yaml 后下一轮自动热重载，不必重启网关（区别于步骤 7 的 lru_cache 键）。也别因此当场重启把当前回合掐掉。
+
 ### 微信语音转写（`.silk`）—— 别让用户重发文字
 
 用户发来的语音会以 `[voice message could not be transcribed automatically]` + 一个 `.silk` 路径落到 `cache/documents/native-inputs/`。**正确反应是就地转写，不是让他打一遍字**。链路三条硬事实：
@@ -642,3 +672,4 @@ curl -s -m 15 -x http://127.0.0.1:7890 -w 'proxy=%{http_code}\n' https://api.tel
 | `sessions.model` 显示 X，所以这个任务全程用的是 X | 模型身份已确认 | failover 会静默换模型，`sessions` 只存 primary 标签。去 `session_model_usage` 按 model+provider 逐行看；日志 grep `refused for`/`using fallback` 找切换点 |
 | 系统提示写着备用链的模型名，所以是显示错了 | 渲染取错了配置 | 它可能**真的切过去了**：failover 后 prompt 会被如实改写（`rewrite_prompt_model_identity`，故意不持久化）。先查日志有无 failover，再谈修显示 |
 | 成本记录 0，所以是免费的 | 免费 | 可能是烧免费试用额度（额度耗尽后同样的调用直接报错）；或 Provider 没返价格。一律 `UNKNOWN`，写清物理含义 |
+| `vision_analyze` 120s 超时 / 读图返回空正文 | 工具坏了 / 图太大 | `auxiliary.vision` auto-detect 回落到带 thinking 的对话模型；显式配专用视觉 provider + `reasoning_effort: none`，验到秒级读对才算好 |

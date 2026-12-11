@@ -38,6 +38,19 @@ metadata:
 2. `find ~/Desktop ~/Documents ~/Downloads -type f -size +50M` 抓大文件。
 3. 名字看不懂的目录用 `ls` 看一眼内容再判，不要按目录名猜。
 
+## 磁盘账对不上：先排挂载点假象，再认系统数据
+
+用户质疑「照片才占 12G，盘怎么满了」时，`du` 逐目录加总会和 `df`/APFS 报表差几十 G，两个原因，别混：
+
+- **外接卷挂载点造成假的巨型目录**：`du -sh /System/Volumes/Data/*` 会把挂进来的外接卡（`exfat`、`/Volumes/Untitled`）整个算进宿主目录，冒出一个「84G 的黑洞」。排查一律加 `-x` 不跨文件系统：`du -shx /System/Volumes/Data/* | sort -rh | head`，这样挂载卷被跳过、只剩真实占用。看到某个目录大得离谱，先 `mount | grep /Volumes` 确认不是挂进来的盘再下结论，别把外接卡当系统垃圾去清。
+- **剩下的差额是 macOS「系统数据」(Purgeable)**：APFS 容器占用（diskutil info 的 Capacity Consumed）减掉各卷可见目录之和，常差几十 G，这是系统缓存/日志/备份/未回收碎片，macOS 单列为「系统数据」、不让人直接删。它是「为什么剩几 G」的真实答案，但手动清不干净——告知用户靠重启让系统回收，或系统设置→储存空间的优化建议，别为凑账去手删系统目录，也别把它算成照片。向用户报账时明确分开「可见文件约 X G」和「系统数据约 Y G」，不要含糊成一句「系统占了」。
+
+## 腾空间实操三坑
+
+- **移到废纸篓不等于释放空间**：`mv ... ~/.Trash/` 后 `df` 纹丝不动，必须 `osascript -e 'tell application "Finder" to empty trash'` 清空才回血。清前 `du -sh ~/.Trash` 看量、清后 `df` 复核，别把「移走了」报成「腾出了」。
+- **zsh 通配符无匹配会中断整条命令**：ssh 默认 zsh，`for d in .../Caches/*` 一个都没匹配上时报 `no matches found` 直接退出，后面的清理和统计全不执行。脚本开头加 `setopt NULL_GLOB`，或改用 `find ... -exec rm -rf {} +`。
+- **`df -g` 取整数看不出小额变化**：1.6G→1.8G 都显示 `1G`，验证清缓存效果用 `df -h "$HOME" | tail -1` 读精确值。
+
 ## 分类判据（这是判断的核心，不是可选建议）
 
 | 类别 | 处置 |

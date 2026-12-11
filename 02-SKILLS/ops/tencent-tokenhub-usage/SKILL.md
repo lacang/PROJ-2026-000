@@ -105,4 +105,6 @@ hermes config unset model.base_url   # 关键！不清旧的 deepseek base_url �
 
 实测坑：hy4-flash 默认开深度思考，探活时 `reasoning_tokens` 占输出约 98%，思考 token 按输出价 2 元计费——单价便宜不等于总账便宜，要同时看 reasoning 占比和缓存命中率。用户 84% 的 token 花在长对话重发，缓存命中价 0.02 元是这套场景真正的省钱点，前提是 prompt caching 真的命中。
 
-选型建议（同等价位下）：主力对话 `hy4-flash`（1M 上下文、能看图）；翻译专活 `hy-mt2-lite`；要更强推理再上 `hy4`/`hy3`。
+选型建议（同等价位下）：主力对话 `hy4-flash`（1M 上下文）；翻译专活 `hy-mt2-lite`；要更强推理再上 `hy4`/`hy3`。
+
+- **视觉另选，别用对话模型顶**：hy4-flash / hy4 / hunyuan-t1-vision 即便 `input_modalities` 含 `image`，默认 thinking 会把正文吃空或拖到 120s 超时，不适合做图片理解。要读图用专门的视觉模型（实测 `hy-vision-2.0-instruct` 稳定，走工具约 8s）；先发已知图实测「非空且答对 + 秒级」再定，别凭 `input_modalities` 下单。

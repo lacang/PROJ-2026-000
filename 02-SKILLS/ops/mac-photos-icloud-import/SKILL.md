@@ -22,7 +22,7 @@ metadata:
 用户说“打开吧、开始弄”时，先搭组件 B 并验证，再动组件 A。本用户已明确把整台电脑和全部密码交出来，不要求“本人在场”“给你点击路径自己点”——别拿这个当理由拖着不做。真正该停的是事实性障碍（见组件 A 的账号核对、磁盘余量），不是“人不在场”。
 
 ## 判明 iCloud 照片状态（只读，动手前必做）
-库路径 `~/Pictures/Photos Library.photoslibrary/database/Photos.sqlite`：
+库路径先 glob 确认再查，别硬编码：`ls -d ~/Pictures/*.photoslibrary`。实测活动库是 `~/Pictures/Photos Library 2026.photoslibrary`（带年份后缀），旧的 `~/Pictures/Photos Library.photoslibrary` 已缩到 0B 空壳——照旧路径查会得到空库的错误结论。下面所有 SQL 都针对确认后的活动库 `database/Photos.sqlite`：
 - `select count(*) from ZASSET;` 本地资产数。
 - `select count(*) from ZCLOUDMASTER;` 云端主纪录数；为 0 且本地资产数远小于云端总张数，说明 iCloud 照片没开。
 - **判断"照片到底上没上云、上了多少"用 `ZASSET.ZCLOUDASSETGUID is not null` 计数**（实测 24573 张里 24572 张带 GUID＝已上传，只剩 1 张没传），比只看 `ZCLOUDMASTER` 精确；这个数字决定本地原件能不能安全移除。
@@ -86,6 +86,17 @@ metadata:
 
 **每个终态都要弹窗，这是用户的硬性要求**：用户明确要「传完了给我一个弹窗」。脚本在成功、部分成功、卡未挂载跳过、磁盘不足跳过、异常这几个出口都发 `osascript -e 'display notification "文案" with title "大骚鱼守卫" sound name "Glass"'`，文案带已导张数或跳过原因。只写日志不算交付——用户不会去翻日志。装好后先手动发一条测试通知让用户确认看得见，再交活。
 
+## JPEG + RAW 双格式判断（诊断口径）
+判断某张是不是真双格式，只看 iPhone「照片」浏览页有没有「JPEG + RAW」角标；信息/详情页只显示当前选中的那一份的格式，显示 JPEG 或 RAW 单种都正常，不能据此判断。相机拍 RAW+JPEG 时卡上同一编号有两个文件（如 `Rxxxxxxxx.JPG` + `Rxxxxxxxx.DNG`），同一次导入一起进库才会配成一个 asset，分开导入就变成两张各自单格式——数据没丢，只是没配对。完整诊断命令、库表字段、iCloud 库删/导被挡的硬约束见 `references/raw-jpeg-pairing-diagnosis.md`。
+- 用户说自己先看过角标才截的图、或断言那些就是单格式，这是他已核实的事实，直接接受并给结论；被纠正时清晰认一次就停，别再拿"信息页看不出来"那套给已被否定的判断翻案，反复横跳会招火。
+
+## 清空「最近删除」（永久删除）
+误删或整理后照片进「最近删除」、用户要永久清空时用。这是系统智能相簿，`get name of every album` 列不出来，脚本操作不到，只能走 GUI。
+- **清空前先核源头、留底**：用户硬要求「源头都在卡里，卡里没少就行了」。先导出 trash 文件名留底、按编号与卡上文件比对，确认源头齐了再清；`img_` 开头非相机编号的单列说明。
+- **清空走菜单，别点自绘按钮**：Photos 的「全部删除」「恢复」是自绘按钮，System Events `click` 返回成功但不触发；合成键盘输入也不落到窗口。可靠路径是点菜单 `照片 → 清除已删除项目`，弹确认框后点其中的标准「删除」按钮。
+- **异步分批，等跑完再复核**：第一次查常只删一部分，看到进度条就等，别重复点。验证 `SELECT ZTRASHEDSTATE,COUNT(*) FROM ZASSET GROUP BY 1` 只剩 `[(0, N)]`。
+完整命令和 GUI 按钮坑见 `references/clearing-recently-deleted.md`。
+
 ## 坑
 - 要在照片 App 内读/切 iCloud 优化开关（`优化Mac储存空间` / `将原片下载到此Mac`），或要在 ssh 下自动化偏好设置窗口、从 AppleScript 传媒体项 ID 给 Python：见 `references/photos-prefs-ui.md`。这些开关在照片 App 自己的偏好设置里，不在系统设置。
 - 别在 `/Volumes` 下 mkdir 造测试卡：普通用户对 `/Volumes` 根目录没有写权限，直接 Permission denied。测试卡造在用户自己的目录。
@@ -99,6 +110,6 @@ metadata:
 - **「物理上塞不下」先清第三方缓存复核，别过早下结论**：实测可用 5G、缺口 27G 时看似无解，清微信 MessageTemp/Stickers + 浏览器/会议缓存后涨到 40G，全部导完。详见 `references/disk-constrained-import.md`。
 - **造测试副本时，务必先确认 import 已被替换成 echo 再运行**（`grep -n 'osascript\|DRYRUN' 测试脚本`）。实测用 sed 替换失败时脚本仍走真实 import，把假图导进了真实照片库；Photos 的 delete 报 -10000 删不掉，最后只能退出 Photos、备份库、手动改数据库才清掉，白折腾。
 - **假图真进了库的清理法**：退出 Photos → 备份 `~/Pictures/Photos Library.photoslibrary/database` → 用 python3 打开 Photos.sqlite，`con.create_function("NSCoreDataTriggerUpdateAffectedObjectValue", -1, noop)` 注册空函数绕过 56 个 Core Data 触发器 → 删 `ZASSET` 主记录，并删所有「列名含 asset 的 INTEGER 关系列」里指向该 Z_PK 的行（实测有 ZADDITIONALASSETATTRIBUTES / ZEXTENDEDATTRIBUTES / ZINTERNALRESOURCE）→ commit → 删 `originals/` 下对应原文件 → 重开 Photos 验证计数。sqlite3 CLI 直接删会报 `no such function: NSCoreDataTriggerUpdateAffectedObjectValue`，必须用 Python 注册函数。
-- Photos 的导入项删不掉：`delete` 媒体项报 `AppleEvent处理程序失败 (-10000)`，按 id 删也报。别把测试图导进真实库指望事后清理。
+- Photos 的导入项删不掉，开了 iCloud 照片后更彻底：`delete` 媒体项报 `AppleEvent处理程序失败 (-10000)`，`import` 直接返回 0 项，而读取/count 正常。别把测试图导进真实库指望事后清理，也别指望用脚本"删两张单格式+一起重导"来重配 RAW+JPEG——这条路被 iCloud 库挡死，只能本机照片 App 手动做。
 - 别拿“等人到场”“给你点击路径自己点”当拖延借口：本用户已把机器和所有密码交出来，明确要求直接弄；账号核对通过就自己点。只有邮箱确实不符、磁盘会爆、或系统授权框的密码输不进去（见上）才是该停的理由。
 - `get entire contents of window 1` 有时返回 0 个元素（窗口状态切换后 AX 树没刷新），别据此判断“读不到元素”。逐层 `UI element N of ...` 访问仍正常：iCloud 服务表在 `UI element 1 of window 1`（group）→ `UI element 13`（滚动区）→ `UI element 1`（表“iCloud服务”）；“照片”复选框是第 1 行 cell 里的第 1 个元素，逐层取到后 `perform action "AXPress"` 可稳定弹出授权框。

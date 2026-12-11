@@ -24,7 +24,13 @@
 官方 CoreP4X 工程未开 `LV_USE_JPEG`，板端喂 JPEG 解不出来。把转换放伴生机：用 Pillow `Image.open(...).convert("RGB").resize((w,h))`，逐像素转 RGB565 `((r&0xF8)<<8)|((g&0xFC)<<3)|(b>>3)`，前面拼 `struct.pack(">HH", w, h)`。小屏拿到就是宽度、高度、像素流，直接建 lv_image descriptor。换封面用 `cover_ver` 触发，版本号不变不重新拉（200×200 RGB565 约 80KB，频繁拉浪费）。
 
 ## pyatv 常驻服务环境
-复用直连探针那套临时 venv（pyatv==0.14.0 + cryptography==37.0.2 + chacha20poly1305-reuseable==0.0.3），另装 Pillow。国内源安装（清华源）别挂代理。后台起服务：`nohup <venv>/python ~/.cp4x_server.py > log 2>&1 & disown`（macOS 只写 `&` 会被 zsh 以 tty output 挂起）。重启服务用 `lsof -nP -iTCP:8765 -sTCP:LISTEN -t` 取精确 PID 再 kill，别用 `pkill -f`（会误杀承载进程、被安全策略拦）。
+复用直连探针那套临时 venv（pyatv==0.14.0 + cryptography==37.0.2 + chacha20poly1305-reuseable==0.0.3），另装 Pillow。国内源安装（清华源）别挂代理。
+
+**要「开机自启 + 崩溃自愈」用 launchd 托管，别用 nohup/disown**（后者只活在当前登录会话，重启就没，满足不了开机自启）：写 `~/Library/LaunchAgents/com.xuanbo.lyrics-companion.plist`，`RunAtLoad=true` + `KeepAlive=true`；`ProgramArguments` 直接写 venv python 和服务脚本的绝对路径，**托管目标进程本身，不包一层 start.sh**（多一层脚本，KeepAlive 到底看脚本还是子进程就说不清）；`WorkingDirectory` 设服务目录，`StandardOutPath`/`StandardErrorPath` 指向同一个 server.log，`EnvironmentVariables` 里给 PATH。改完 `launchctl bootstrap gui/$(id -u) <plist>`（或 `launchctl load`）加载。
+
+**验证自愈不能只看 plist 在不在**：`launchctl list | grep -i lyrics` 有标签、`lsof -nP -iTCP:8765 -sTCP:LISTEN -t` 有 PID、`/ping` 回 pong；再 kill 那个 PID，10 秒内重查 PID 变了且 `/ping` 恢复 pong 才算自愈通过。**真重启才会验到 RunAtLoad，别把「自愈通过」说成「重启验证过」**——这是两份不同的证据。
+
+临时起一下（不要求自启）才用 `nohup <venv>/python <服务脚本> > log 2>&1 & disown`（macOS 只写 `&` 会被 zsh 以 tty output 挂起）。重启服务用 `lsof -nP -iTCP:8765 -sTCP:LISTEN -t` 取精确 PID 再 kill，别用 `pkill -f`（会误杀承载进程、被安全策略拦）。
 
 ## 验证顺序（别跳步）
 1. 伴生机本机：`/ping`=pong、`/now` 有歌名且 position 递增、`/cover.bin` 字节数=4+w*h*2、头部宽高正确。

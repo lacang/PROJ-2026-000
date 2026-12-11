@@ -22,6 +22,7 @@ M5Stack CoreP4X = ESP32-P4 + 2.64寸 480×480 触摸屏 + 双麦 + 喇叭；本�
 `esp_lvgl_port_lock` 的签名随 esp_lvgl_port 版本变（`^2.7.2` 是 `lock(disp, timeout)`），版本没锁死时别把它写进代码。**正解：UI 全部在 `lv_timer_create` 回调里建和刷新（本来就在 LVGL 上下文，线程安全）；网络任务只写全局状态并用 mutex 保护**。这样彻底绕开锁 API 的版本风险。
 - 网络任务每 250ms 拉伴生机 `/now`，本地推算进度，`cover_ver` 变化才拉 `/cover.bin`。
 - 封面是伴生机预转的 RGB565 原始像素（4 字节宽高头 + 流），板端直接建 lv_image descriptor，不需要 JPEG 解码——见 `synced-lyrics-display` 的 `references/mac-companion-bridge.md`。
+- 模拟器/设备上的两页 UI（tileview 封面/歌词左右滑、页码圆点、深色背景 bg_opa、headless 截图验证）见 `synced-lyrics-display` 的 `references/lvgl-device-ui.md`。
 
 ## WiFi 凭据
 钥匙串里的 Wi-Fi 密码在 SSH 非交互环境读不出（`security find-generic-password ... -w` 返回空）。先在配置头里留空密码占位把代码和编译跑通，联网验证前再让用户提供或板端配网。别为了等密码卡住整个编译链路。

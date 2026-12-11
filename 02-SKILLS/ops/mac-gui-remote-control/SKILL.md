@@ -19,7 +19,7 @@ metadata:
 
 ## 为什么不用 osascript / cliclick / pyobjc
 
-- `osascript ... tell System Events to click at {x,y}` 在辅助功能未授权时报错（-25200 / -1728），`keystroke` 同样卡权限；授权还得用户本人点一次。
+- `osascript ... tell System Events to click at {x,y}` 在辅助功能未授权时报错（-25200 / -1728），普通 `keystroke` 打字同样卡权限；授权还得用户本人点一次。但带 command 修饰键的粘贴与 `key code` 回车实测可用（见下「往输入框送文字」）。
 - 这台 Mac 没有 `brew`、没有 `cliclick`，系统 python 里没有 `Quartz`（pyobjc）。别先试着装工具。
 - **可用路子**：写 Swift 用 CoreGraphics 的 `CGEventPost(.cghidEventTap)` 在 HID 层发鼠标/键盘事件，从 ssh 直接运作，实测不需要辅助功能授权。见 `scripts/cgevent_helper.swift`。
 
@@ -59,9 +59,30 @@ ls "<App>.app/Contents/Resources/runtime/bin/node"    # 用自带 node 调它
 
 6. 再截图 scp 回来 vision 核实文字**真的进了输入框**——点完立刻打字会丢头几个字符（焦点没落稳），必须看结果，不能假设成功。
 
+## 往输入框送文字（尤其中文）：走 AppleScript 剪贴板，别用 pbcopy
+
+CGEvent 的 `type` 对非 ASCII 不可靠，发中文用剪贴板粘贴最稳。ssh 会话里 `pbcopy` 写到的是另一块 pasteboard，`pbpaste` 读回来是 0 字节——必须用 AppleScript 设剪贴板：
+
+```bash
+# 1. 文字先落到 Mac 上的文件（base64 传，避开中文/引号转义）
+ssh mac 'echo "<base64>" | base64 --decode > /tmp/msg.txt'
+# 2. AppleScript 设剪贴板，并用 get 读回核对字节数（0 就是没写进去）
+ssh mac 'osascript -e "set the clipboard to (do shell script \"cat /tmp/msg.txt\")"; osascript -e "get the clipboard"'
+# 3. 粘贴：输入光标已在框里时直接粘，不用再点坐标
+ssh mac 'osascript -e "tell application \"System Events\" to keystroke \"v\" using command down"'
+# 4. 截图 + vision 确认文字真进了输入框（只有灰色占位提示 = 没进去）
+# 5. 发送
+ssh mac 'osascript -e "tell application \"System Events\" to key code 36"'
+```
+
+发完的确认三件套：输入框清空、对话区出现新用户气泡、出现「思考中/深度求索中」且没有待点的确认框；再核对会话 `.zstd` 的 mtime 往前走。
+
 ## 坑
 
-- **Electron App 的输入框 AX 读不到**：`entire contents of window` 只返回几个元素、没有 AXTextField/AXTextArea。别指望遍历辅助功能树找输入框，一律按截图坐标准确点击。
+- **原生 App 的自绘按钮（如照片的「全部删除」「恢复」）不吃 System Events 合成点击**：`click e` 会返回 "clicked X" 却根本没触发，必须截图确认界面真的变了，别信 `click` 的返回文字。合成键盘（如 `key code 51` 删除）在窗口没拿到真键盘焦点时同样落空。可靠替代：走菜单栏 `click menu item ... of menu 1 of menu bar item ...`（菜单项响应合成点击），或点弹出确认框里的标准 AXButton——**系统标准对话框的按钮能点，App 自绘的不能**。
+- **别遍历 `entire contents of window` 逐个读属性找输入框**：Electron（DSH）上这会在 120s 超时——`entire contents` 本身就慢，再对每个 AXTextArea 读 position/size/value 直接卡死。按截图坐标准确点击，或光标已在框里就直接粘贴。
+- **ssh 里的 `pbcopy` 是静默死路**：写进去 `pbpaste` 读回 0 字节；文字一律用上面的 `osascript set the clipboard to`。
+- **System Events 的 `keystroke ... using command down`（粘贴）与 `key code 36`（回车）实测可用**，不必先起 CGEvent helper；受辅助功能授权影响的是普通 `click at` / `keystroke` 打字。
 - **打完的测试文字要清掉，不要发送**：验证完用 `/tmp/clicker cmdA` + `/tmp/clicker delete`（Delete 虚拟键 51）清空，再截图确认只剩占位提示。测试文字误发会真的给 App 派活、烧 token。键位：Cmd+A = 键 0 + `.maskCommand`，Delete = 51，Return = 36。
 - **崩溃弹窗会挡住新窗口**：重启 App 前 `pkill -9 -f "<App>.app/Contents/MacOS"`，确认进程数为 0 再 `open -a`，否则老实例/弹窗把新窗口挡在后面，截图只看到弹窗。
 - `screencapture` 需要 `sshd-keygen-wrapper` 已有「屏幕录制」权限；能拍到桌面却读不到窗口内容时先查这项。

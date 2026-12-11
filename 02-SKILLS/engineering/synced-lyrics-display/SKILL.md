@@ -47,6 +47,8 @@ UI/架构参考开源项目 `https://github.com/salmanri/SpotifyDesk`（ESP32 + 
 ## 硬件实例：CoreP4X
 M5Stack CoreP4X = ESP32-P4 + 2.64寸 480×480 触摸屏 + 双麦 + 喇叭；Wi-Fi 需 Stamp-AddOn C6 模块。资料见 workspace `03_Research/M5Stack-CoreP4X-*.md`。
 
+**设备两页 UI（封面页 / 歌词页左右滑切）的实现与验证**：见 `references/lvgl-device-ui.md`——tileview 两页、页码圆点、深色背景、headless 下程序化切页代替模拟滑动。
+
 ## 开工前要先确认的凭据与待验证项
 - 腾讯云 MPS/智能音乐 SecretId/Key：`<本机凭据文件>` 里通常只有 LLM 类 key，不含腾讯 MPS 凭据；要用户确认账号开通与凭据，别假设已有。
 - 待实测（不要当已成立）：麦克风贴近 HomePod 的识别准确率与录音切片长度、腾讯云 offset 实时性与上传延迟造成的逐行误差、腾讯云返回字段是否含专辑封面。
