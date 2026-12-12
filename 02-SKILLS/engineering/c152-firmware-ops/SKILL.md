@@ -90,13 +90,14 @@ python3 /opt/data/tools/esp-idf/tools/idf.py build
 - 换过 cmake 版本导致 configure 失败时，删 `build/CMakeCache.txt` 和 `build/CMakeFiles/3.31.6` 再编。
 - 产物 `build/GeekTool.bin` 约 6.87MB；`idf.py build` 输出里给出完整 esptool 刷机参数（dio/80m/16MB，偏移 0x0/0x8000/0xf000/0x20000/0xe20000）。
 - 每次改源码后必须确认改动行还在源码里、bin 时间戳新、符号进了 elf——编过了不等于改动生效。
+- **工具链没装齐时别 `idf_tools.py install` 全装**：全装会拉 gdb/openocd，openocd 校验要 libusb，缺库会把整个安装卡死。只装目标芯片需要的：`idf_tools.py install riscv32-esp-elf cmake ninja`（P4/RISC-V），S3/Xtensa 把 riscv 换成 `xtensa-esp-elf`。gdb/openocd 只调试用，编译不需要。
 
 ## 编译社区 Arduino sketch（arduino-cli）：工具链必须走 ghfast 镜像
 
 编译 sindney/m5stack_toys 的 StopWatch Multiverse 这类 Arduino sketch 时用 `arduino-cli`（不是 ESP-IDF）。装 `m5stack:esp32` core 会踩工具链下载坑：
 
 - **GitHub release CDN 直连/挂 7890 代理都只有 ~20KB/s**，一个 334MB 的 xtensa 工具链要下几小时，`arduino-cli core install` 直接 HEAD 超时失败。`api.github.com` 快不代表 release CDN 快，两者是不同的限速。
-- **正解：用 `https://ghfast.top/` 前缀镜像**（实测 350–700KB/s）。形如 `curl -L "https://ghfast.top/https://github.com/.../xxx.tar.gz" -o <staging文件>`。备选 `https://gh-proxy.org/`（~530KB/s）。**这条对 PlatformIO 的工具链下载同理适用**（见下节）——凡是走 GitHub release CDN 的固件工具链，先镜像再手动装，别干等 0%。
+- **正解：用镜像前缀下载 GitHub release CDN**，首选 `https://gh-proxy.com/`（实测约 20MB/s，比 ghfast 快一个数量级），其次 `https://ghfast.top/`（~0.6MB/s）、`https://gh-proxy.org/`（~530KB/s）；直连 0B/s、7890 代理仅 ~12KB/s，都别干等。形如 `curl -L "https://gh-proxy.com/https://github.com/.../xxx.tar.gz" -o <staging文件>`。镜像速度会漂，重要下载前先各测 2 秒选最快的。**限时下载（curl --max-time）会把大包截成半成品**——装前必验完整：`.xz` 用 `xz -t`、`.tar.gz` 用 `tar tzf`，坏包删掉重下，别拿残缺包去装（idf_tools/arduino-cli 都不认，还白耗）。**这条对 PlatformIO 和 ESP-IDF idf_tools 的工具链下载同理适用**——凡是走 GitHub release CDN 的固件工具链，先镜像再手动装。
 - core 3.3.10 的 staging 目录是 `/opt/data/home/.arduino15/staging/packages/`，文件名必须与 index 里的 `archiveFileName` **完全一致**（含版本串），arduino-cli 才会认。把下好的完整包放进去，它校验 checksum 通过后跳过下载。残缺包（几十 KB）要删掉重下，否则 arduino-cli 不认。
 - 3.3.10 全依赖约 1.4GB：xtensa 工具链 334MB + gdb 36MB + **riscv 工具链 598MB（C152 是 Xtensa，用不到但 core install 无条件要下）** + esptool 82MB + 各芯片 libs。用 `python3` 解析 `package_m5stack_index.json` 的 `platforms[version=3.3.10].toolsDependencies` 拿全量 URL 和 size，逐一下到 staging。
 - Multiverse 的 FQBN 在 `scripts/flash.sh`：`m5stack:esp32:m5stack_stopwatch:...,PSRAM=opi,...`，编译时**必须**加 `--build-property "build.partitions=default_16MB"`（分区表以仓库 partitions.csv 为准，app0 在 0x10000）。PSRAM=opi 不能丢，否则 CO5300 屏黑屏。
@@ -108,7 +109,7 @@ Codex 交付的 `C152/greenfield` 是 PlatformIO 工程（`platformio.ini` + `sr
 
 - PIO core：`/opt/data/home/.platformio/penv/bin/pio`；编译前 `export PLATFORMIO_CORE_DIR=/opt/data/home/.platformio`，再 `pio run -e m5stack-stopwatch`。
 - 平台 6.12.0 已在缓存，但工具链（`toolchain-xtensa-esp32s3`、`toolchain-riscv32-esp`）下载走 GitHub release CDN，直连和挂 7890 都 0% 卡死——按上节 ghfast 手法镜像下载。真实 URL 从 `~/.platformio/.cache/http/` 里 grep 工具链名拿到，别猜。
-- **先看 `platformio.ini` 的 platform 版本再决定在哪编**：6.12.0 用容器工具链（见上 ghfast 手法）；**8.0.0 直接去 Mac 编**——8.0.0 要 toolchain 14.2.0，容器缓存只有 8.4.0，PIO 会卡在 `Downloading ... 0%` 不动，镜像补救也慢，别在容器里耗。Mac 命令：`ssh mac 'cd <工程>; export PLATFORMIO_CORE_DIR=/Users/xuanbo/.platformio; /Users/xuanbo/Library/Python/3.9/bin/pio run -e m5stack-stopwatch'`，Mac 已装 14.2.0 全套，约 1–2 分钟出固件。
+- **先看 `platformio.ini` 的 platform 版本再决定编译路线，默认服务器**：6.12.0 用容器工具链（见上镜像手法）；**8.0.0 要 toolchain 14.2.0、容器缓存只有 8.4.0，先按上节镜像手法在服务器手动装 14.2.0 再编**，别默认去用户 Mac 上编——用户已明确电脑零负载、只作显示确认（见 USER 偏好）。只有用户当场明确允许时才用 Mac（Mac 已装 14.2.0 全套，约 1–2 分钟出固件），命令：`ssh mac 'cd <工程>; export PLATFORMIO_CORE_DIR=/Users/xuanbo/.platformio; /Users/xuanbo/Library/Python/3.9/bin/pio run -e m5stack-stopwatch'`。
 - **Mac 上同名 greenfield 工程可能是落后快照**（源码缺新文件、DEVLOG 计数为 0），别直接覆盖它、也别拿它当用户要的那版。把服务器上的最新源码 scp 到 Mac 一个**新临时目录**再编，刷机也指向这新目录的产物。判新旧看 `src/main.cpp` 字节数与 `DEVLOG` 命中数，别信目录名。
 - `riscv32-esp` 在 platform.json 里标 `optional`，但 PIO 仍无条件要下，C152 用不到也得装。
 - **判工具链包完整用 `tar tzf <包>`，不要自设大小阈值**——整包可能只有几十 MB，按大小猜会把完整包误判失败丢掉（踩过：67MB 完整包被 100MB 阈值扔了，白下几分钟）。

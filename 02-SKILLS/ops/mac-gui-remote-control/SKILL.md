@@ -84,6 +84,8 @@ ssh mac 'osascript -e "tell application \"System Events\" to key code 36"'
 - **ssh 里的 `pbcopy` 是静默死路**：写进去 `pbpaste` 读回 0 字节；文字一律用上面的 `osascript set the clipboard to`。
 - **System Events 的 `keystroke ... using command down`（粘贴）与 `key code 36`（回车）实测可用**，不必先起 CGEvent helper；受辅助功能授权影响的是普通 `click at` / `keystroke` 打字。
 - **打完的测试文字要清掉，不要发送**：验证完用 `/tmp/clicker cmdA` + `/tmp/clicker delete`（Delete 虚拟键 51）清空，再截图确认只剩占位提示。测试文字误发会真的给 App 派活、烧 token。键位：Cmd+A = 键 0 + `.maskCommand`，Delete = 51，Return = 36。
+- **点击前先确认前台窗口真是目标 App**：多台 Electron App（如 dsh 的 DeepSeek Harness、WorkBuddy）进程名都叫 `Electron`，`osascript ... get name of first application process whose frontmost is true` 只回 `Electron`，分不清。`activate` 目标后必须用截图看窗口标题/左上应用名确认，别对着另一个 App 的窗口点半天还以为在点目标。
+- **坐标点击连着两次没命中就换路，别盲点**：Electron 自绘设置界面的像素→逻辑映射可能不稳，vision 报的按钮位置除以 2（或 4）都对不上。两次点不中先停下，改用键盘导航或 App 自带 CLI/RPC；配置类任务动手前先判断目标配置是否明文可写——加密存储（如 WorkBuddy 的 `models.json`）写文件是死路，点不中就别在两条死路上来回耗。
 - **崩溃弹窗会挡住新窗口**：重启 App 前 `pkill -9 -f "<App>.app/Contents/MacOS"`，确认进程数为 0 再 `open -a`，否则老实例/弹窗把新窗口挡在后面，截图只看到弹窗。
 - `screencapture` 需要 `sshd-keygen-wrapper` 已有「屏幕录制」权限；能拍到桌面却读不到窗口内容时先查这项。
 - `swift -e` 不支持多行（报 `unknown argument: '-e'`），必须写 `.swift` 文件再 `xcrun swiftc` 编译或 `swift file.swift`。

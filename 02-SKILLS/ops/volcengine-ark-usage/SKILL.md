@@ -67,6 +67,10 @@ Base URL：`https://ark.cn-beijing.volces.com/api/v3`
 
 开通页上**只有显示“免费推理额度 剩 X / 共 Y”的模型才免费**；没有那条的（仍显示“已开通”）一调就扣余额。视频的免费额度很小：200 万 token ≈ 8 条 5 秒片，别当无限用。
 
+- **本账号这把 key（`<本机凭据文件>`）的免费额度绑在 `deepseek-v4-1-flash-261017` 这一个模型上**。用户明确：只有 `deepseek-v4-1-flash-261017` 走免费额度，填别的模型就扣余额——别给他推荐 `glm-5-2-260617` 之类能调但收费的。实测这把 key：261017 OK（content 正常回字），`glm-5-2-260617` 能调但收费，`kimi-k3-1-pro`/`doubao-seed-1-6-250615`/不带日期后缀的 `deepseek-v4-1-flash` 全 404。用户把 key 接进第三方客户端（Workbody）时，接口地址填 `https://ark.cn-beijing.volces.com/api/v3/chat/completions`。
+- **配进 WorkBuddy/WorkBody 桌面端别直接写配置文件**：真实配置目录是 `~/.workbuddy/`（带点，不是界面文案写的 `~/workbuddy/`），但 `models.json` 由 App 用 AES-256-GCM 静态加密（`keyblob` + `at-rest` 加密层），明文 JSON 写进去会被 `readModelsFile()` 的 `catch{return[]}` 静默当成空配置，界面下拉里根本不出现。逆向 app.asar 拿到字段结构也没用——写入权在 App 自己手里。要配就走 App 的「添加模型」表单（内部 `addCustom` 会按加密格式写入）或它 daemon 的 RPC，绕不开 App 本身。接口地址 `https://ark.cn-beijing.volces.com/api/v3/chat/completions`，模型名 `deepseek-v4-1-flash-261017`，API Key 从 `<本机凭据文件>` 读（不回显）；高级项勾「工具调用」「图片输入」，「自定义协议」「OpenAI Responses API」不动。
+- `deepseek-v4-1-flash-261017` 空正文坑：不传 `thinking` 参数时 content 为空、正文全在 `reasoning_content`；显式传 `thinking:{"type":"disabled"}` 或 `enabled` 都正常回 content。第三方客户端若回空正文，把「思考模式」开关勾上切一下即可。该模型 `context_window=1048576`（1M），支持图片输入（VLM）。
+
 ## 其他坑
 
 - 人像出图：脸会跟着提示词里的人名走——年龄、皮肤状态、妆造一起搬过来，写“26岁、参考某某”能出来 38 岁的脸。去掉人名、只留骨相特征，并显式写“皮肤紧致无皱纹 / 面孔年轻饱满”；视线也要单独写（不写就默认低头）。生成后用 `vision_analyze` 先问“看起来多少岁”再定稿。完整流程见 `persona-and-character-design` 的定妆照一节。

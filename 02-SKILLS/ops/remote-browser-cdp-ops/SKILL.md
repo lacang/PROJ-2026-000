@@ -39,6 +39,7 @@ metadata:
    - 验证 `ssh <host> 'curl -s http://127.0.0.1:9222/json/version'` 有 JSON 才算起来。
 2. 服务器侧转发：`ssh -f -N -L 9223:127.0.0.1:9222 <host>`。**别给这条命令追加远端 `sleep`**（`... <host> 'sleep 600'`）——`-f` 加远端命令会让调用一直等到命令结束，工具调用直接超时。也别用 `pkill -f '9223:127.0.0.1:9222'` 清旧隧道：模式会匹配到执行它的 shell 自己的命令行、把自己杀掉。从 agent 工具里建隧道最稳的是后台跑裸 `ssh -N -L ...`（不带 `-f`、不带远端命令）。
 3. 客户端连 ws 时把 `webSocketDebuggerUrl` 里的 `127.0.0.1:9222` 换成 `9223`，并带 `suppress_origin=True`。少任一处都是握手失败，报错文案（`Connection refused` / Origin 被拒）指不出真正原因。
+   - 判断隧道/调试端口是否真通，用 `cdp.pages()` 能否返回页面列表，别用 `ss`/`lsof` 看端口——受限用户（如 hermes）的 `ss` 可能看不到别的命名空间的监听 socket，`ss` 报 DOWN 而 CDP 实际能读到标签是常态。
 4. 转发会随网络抖动断。断了先看反向隧道还在不在（`ssh root@<host> 'ss -tln | grep 2222'`），隧道自愈后重建转发即可；**不要因为转发断了就重启浏览器**，那会白丢一次登录态。
 5. 目标机睡眠等于整条链路断：CDP 调试端口和反向隧道都在那台机器上，它一睡 `ssh` 报 `Connection timed out during banner exchange`、CDP 调用抛 `WebSocketTimeoutException`。排查先 `pmset -g assertions | grep -iE 'PreventSystemSleep|caffeinate|amphetamine'` 看防睡眠断言是否还在，别急着改电源设置或再加防睡眠进程——常驻 `caffeinate -dimsu` 或 Amphetamine 往往已在保底。用户要求机器常醒时，自动化里不要发 `pmset displaysleepnow` 强制息屏。
 
@@ -51,6 +52,8 @@ metadata:
 - 触发懒加载：读之前连发几次 `window.scrollBy(0,1200)` 并 sleep，商品流/列表多是滚动才渲染。
 - 收尾：`GET http://127.0.0.1:9223/json/close/<id>` 关掉测试标签，别在用户浏览器里留一堆空标签。
 - 报数字前先验登录态：跳到 `/login`、或正文出现「请登录 / 扫码登录 / 加载中」就是 SPA 空壳，返回 200 也没数据。
+- **常驻/不关的标签页 DOM 会停在旧状态**：定时 CDP 任务复用的标签页，正文和按钮可能还是上一次执行留下的（昨天显示「已签到」，今天其实没签）。读状态、判按钮前先 `Page.reload({"ignoreCache":true})` 并 sleep 数秒，再重读。
+- **成功判定别只看一个可能异步滞后的状态字段**（如「上次签到时间」）：点完立刻读它常常还是旧值，脚本会误报失败。要认操作当场返回的证据（「签到获得 XXX 流量」之类文本、按钮变成「已签到/已领取」），状态字段只作辅助。判按钮文字用前缀/包含，别用严格等于——状态标签会追加后缀（「已签到 (领取流量)」）。
 
 ## 填输入框
 
@@ -63,8 +66,9 @@ metadata:
 
 - 坐标取 `getBoundingClientRect()` 的中心；用文字节点的估算位置会偏几十像素。
 - 点之前用 `document.elementFromPoint(x, y)` 确认命中的就是目标元素，命中父容器说明坐标落在空白上。
+- **同名文字多个元素时按文字点会点错**：`click_text` 命中第一个匹配，而页面顶部导航（如「登录」路径）常与表单提交按钮同文字，结果点到导航条、提交根本没发生。用表单 action 容器 / 按钮 class（如 `accsys-tp-btn--primary`）或 rect 位置区分，点完用 `elementFromPoint` + 「是否离开登录页」验证，别只看「点了」。
 - **截图和 DOM 会打架，以 DOM 为准**：登录页/多视图页里 `captureScreenshot` 拍到的视图和 `Runtime.evaluate` 读到的 input 可能不是同一个——截图是「登录方式选择页」，DOM 里却有一套位于视口下方（y>844）的表单。表单在视口外时 `elementFromPoint` 返回 null、元素不可交互，此时无论怎么 click/touch 都点不动。判断「当前真正显示的是哪个视图」用 `elementFromPoint` + 表单 rect 的 inView，别信截图，也别信 DOM 里存在这个元素就等于可点。
-- **视口高度别乱加**：把 390×844 加高到 1100/1400 想让下方表单进视口，表单会按 CSS 比例等比下移（y 从 931→1187→1487），永远差约 87px 点不到。页面是固定定位/ pc 版式时加视口高度没用，改用真实 mouse click 走它认的那套事件。
+- **视口高度分场景，别一概加高**：vw 单位的手机 H5 把 390×844 加高到 1100/1400，表单会按 CSS 比例等比下移（y 从 931→1187→1487），永远差约 87px 点不到，这种别加高、改用真实 mouse click 走它认的那套事件。但固定桌面宽度的 PC 版式（如 GRLife 构建页）底部按钮只差一点在视口外（cy 略大于 innerHeight）时，`Emulation.setDeviceMetricsOverride` 把 height 调大（如 1000）能把按钮拉进视口，再实时重读 rect 中心发真实坐标点击即可，实测有效。两类页面别混用结论。
 - **Taro / React Native Web 页面（京东秒送等）不认 `element.click()` 和合成 pointer 序列**，换几种点法页面都不动；只能 `Input.dispatchMouseEvent` 发真实 mousePressed/mouseReleased。先滚动进视口再取 `getBoundingClientRect()` 中心，坐标随滚动重算。
 - **按钮可能只绑 `onMouseDown`、没有 onClick**：读 `Object.keys(el).find(k=>k.startsWith('__reactProps$'))` 里的 `on*` 键即可看出。这种按钮发 `mouseReleased`/`click` 不会触发，要发 `mousePressed`，或直接调 props 里的 `onMouseDown`。
 - **操作项可能藏在「更多」下拉里，初始不可点**：目标按钮文字相同但 `x=0,y=0`、`rc.width=0`。先点开同行的「更多」（用 rect 的 y 区分导航「更多」和行内「更多」），再重扫可见元素取坐标；用 `rc.width>0` 判真可见，别拿隐藏元素的旧坐标去点。
@@ -75,6 +79,16 @@ metadata:
 
 用 vw 单位布局的手机 H5 在 1252px 桌面视口里会被放大错位、元素尺寸算成 0、根本点不到。先 `Emulation.setDeviceMetricsOverride {width:390,height:844,deviceScaleFactor:1,mobile:true}` 让页面按手机尺寸重排再操作；完事 `Emulation.clearDeviceMetricsOverride` 还原。截图交给 vision 定位坐标时也要 dpr=1：`captureScreenshot` 在 dpr=2 下返回 2 倍像素，而 `Input.dispatchMouseEvent` 用的是 CSS 像素，坐标会差一倍、点偏。
 
+## 登录态失效时的优先级（爸爸 2026-12-12 立的规矩）
+
+1. **凭据库里有的密码，直接用**（`<本机凭据文件>.md`，内部读取、绝不回显、不向用户索取新密码）。密码框能填就填，别先去找用户。
+2. **优先走验证码通道**（短信/邮箱验证码）：发码后请用户念码，一次只发一家、说清是哪个平台。
+3. **上面都不行，再联系用户扫码**。扫码是最后一步，不是第一步。
+
+反例（12-12 踩过）：凭据库没有腾讯云密码，却去试别的平台通用密码、找验证码、差点走重置密码流程，最后还是让用户扫码——绕了十几轮。正路是：先翻凭据库→没有验证码入口→直接找用户扫码。
+
+**绝不擅自重置密码**：用户没明确说"重置"就不碰找回/重置流程，那会改掉用户的账号凭据。
+
 ## 登录通道：先判后动
 
 先读登录页结构（可见 `input` 的 placeholder + 正文里的「验证码 / 密码 / 扫码」字样），判断这条通道能不能走，再决定要不要动手：
@@ -84,8 +98,12 @@ metadata:
 | 通道 | 判据 | 处理 |
 |---|---|---|
 | 手机号 + 短信验证码 | 有「获取验证码/发送验证码」+ 验证码输入框 | 能全自动走到发码，剩一步等用户念码 |
-| 只有账号 + 密码 | 只有 `type=password`，没有验证码入口 | 停。密码不收，交给用户自己登一次 |
-| 只有微信/第三方扫码 | 出现 `open.weixin.qq.com/connect/qrconnect` 之类 iframe | 停。截图发给用户也没用——他自己的手机扫不了自己屏幕上的码 |
+| 只有账号 + 密码 | 只有 `type=password`，没有验证码入口 | 默认不收密码、交给用户自己登；**用户明确授权用本地已存凭据代登时可以试**——从凭据库内部读、绝不回显，只试一次 |
+| 只有微信/第三方扫码 | 出现 `open.weixin.qq.com/connect/qrconnect` 之类 iframe | 用户就在电脑前、看得到屏幕时，把二维码截清楚发他，他本人扫；只有远程用户确实看不到屏幕才判死。**别默认「扫不了自己屏幕的码」就停**——会话型登录（腾讯云等）被踢回登录页时，截二维码发用户扫是正路 |
+
+**用户授权代登时的三条纪律**：① 密码从本地凭据库（如 `<本机凭据文件>.md`）内部读取，不打印、不写日志、不回显；② **只试一次**——错误密码返回「账号不存在或密码错误」，换密码重试有账号锁定风险，绝在同一登录页循环试多个密码；③ 凭据库里的密码是**平台专属**的，同一邮箱在 A 平台的密码基本不适用于 B 平台，别拿别处密码硬试。试一次失败就如实报「没有这个平台的凭据」，请用户本人登或补录；用户坚持「凭据在你那」时，先核实凭据库是否真有该平台条目，没有就照直说，不要用别的平台密码硬凑。
+
+**会话型登录被踢回登录页时别在登录方式上试错**：不要进「找回账号 / 忘记密码 / 重置密码」流程——用户没授权改密码就绝不动。直接截二维码发用户本人扫。截二维码用 `Page.captureScreenshot`，dpr=2 屏幕上图是 DOM 尺寸的 2 倍（截图 2504px 宽 / 视口 1252px 宽），DOM 里二维码的 rect 坐标要 ×2 才是截图像素坐标，按 1× 裁会裁偏；裁完交给 vision 确认四角齐全再发。腾讯云扫码成功后会跳「关注公众号」绑定页，点「跳过，以后设置」才进费用中心；余额在 `console.cloud.tencent.com/expense/overview` 读（可用余额 / 现金 / 赠送金 / 欠费 / 冻结）。
 
 发码前一句「接下来这条是 X 的验证码」，**一次只发一家**。几家短信同时到手机，用户分不清码对应哪家，回一句「全部」就卡死了。
 
@@ -104,4 +122,4 @@ metadata:
 
 - `references/site-login-channels.md`：各家站点实测的登录通道与判死结论，动手前先看一眼。
 - `references/humanized-cdp-ops.md`：用户要「每天做但别像机器」时的随机时刻调度 + CDP 拟人鼠标轨迹，及用户明确授权代登的处理。
-- `scripts/cdp_form.py`：三击清空 + 逐字符输入 + 安全点击 + 网络抓包判死，直接复用别手写。
+- `scripts/cdp_form.py`：三击清空 + 逐字符输入 + 安全点击 + 网络抓包判死，直接复用别手写。它在技能目录、不在 `/opt/data/scripts`；`import cdp_form` 前把技能 scripts 目录加入 `sys.path` 或拷到与 `cdp.py` 同目录，否则 ModuleNotFoundError。

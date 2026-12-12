@@ -60,9 +60,11 @@ TikHub 的路径前缀是 `/api/v1/tikhub/user/`。`/api/v1/user/info`、`/user/
 
 **报告前先确认登录态**：URL 还在登录域、或正文是「扫码登录/请输入验证码」，说明根本没进去，此时报的任何数字都是错的。
 
+**读数报错先查登录态，再怀疑选择器/正则**：余额读取返回「读不到/找不到余额」时，第一步先 `cdp.pages()` 列出目标站标签的 title/URL——若全停在 `/login` 或标题是「登录 - XXX」，就是登录态掉了，让用户扫码，不要先去改正则或怀疑页面改版。改选择器是后面的事，先看标签状态这一步最省时间、最 decisive。
+
 **`_read_text` 报「没有该站标签页」不等于真没标签**：重启浏览器后站点被踢回登录域，URL 关键词失配就会这么报。这时用 `cdp.new_tab` 显式打开目标页读一次，若落在登录页就是登录态掉了（按 `remote-browser-cdp-ops` 让用户重登一次），别当成「标签不存在」反复重试。
 
-**CDP 隧道会断，读之前先探活**：脚本连容器 `127.0.0.1:9223`，它转发到 Mac Edge 的 `9222`。`curl -s http://127.0.0.1:9223/json/version` 有 `Browser` 字段才通。断了用 `ssh -o ExitOnForwardFailure=yes -N -L 9223:127.0.0.1:9222 mac` 重建——**必须丢进后台常驻任务**，`ssh -f -N -L ...` 在当前 ssh 配置下会挂住不返回，别在前台等它。Mac 侧 Edge 要以 `--remote-debugging-port=9222` 启动。`browser_exec` 工具是独立 harness 会话（about:blank），不是用户 Mac 的 Edge——操作真实浏览器、读登录态必须走 CDP 9223，别拿 browser_exec 去判断。
+**CDP 隧道会断，读之前先探活**：脚本连容器 `127.0.0.1:9223`，它转发到 Mac Edge 的 `9222`。`curl -s http://127.0.0.1:9223/json/version` 有 `Browser` 字段才通。探活只认真正的 CDP 请求（这个 curl 或 `cdp.pages()` 有返回），**别拿 `ss -ltn | grep 9223` 判死**——hermes 用户可能看不到已建立的转发 socket，`ss` 报 DOWN 而 CDP 实际可用，照着 ss 反复重建隧道只会白折腾、还把好隧道杀了。断了用 `ssh -o ExitOnForwardFailure=yes -N -L 9223:127.0.0.1:9222 mac` 重建——**必须丢进后台常驻任务**，`ssh -f -N -L ...` 在当前 ssh 配置下会挂住不返回，别在前台等它。Mac 侧 Edge 要以 `--remote-debugging-port=9222` 启动。`browser_exec` 工具是独立 harness 会话（about:blank），不是用户 Mac 的 Edge——操作真实浏览器、读登录态必须走 CDP 9223，别拿 browser_exec 去判断。
 
 **登录态掉了、要用户扫码时，把二维码送微信里给他扫**：CDP `Page.bringToFront` 激活登录标签 → `Page.captureScreenshot` 存 PNG → 回复里用 `MEDIA:/绝对路径` 发图（微信原生出图）→ 让用户扫完回一声 → 再读正文。腾讯云登录页默认就是「微信登录」二维码，清晰可扫。一次一家，扫完立刻读数、再切下一家，别把三个登录页一起甩给用户。
 
@@ -104,6 +106,8 @@ Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like 
 - **主会话（当前对话）不进这个账本**，只统计 cron。报数时必须说明「不含本次对话本身」，别让用户以为这是全部支出。
 
 余额接口（DeepSeek/TikHub）只给余额、不给当日消费；火山控制台收支明细要逐笔看日期才知道今天有没有扣款（最近一笔若是旧日期，就是今天没花）。
+
+**各平台账户余额的「每日快照 + 日消耗台账」是另一类消费账**（上面的 cron 账本只算服务侧 token，不等于各平台余额变化）。用户要「各项目余额、每日消耗都得有」时，按 `references/daily-balance-ledger.md` 做。
 
 ## Codex 用量额度：查当前 + 搭「快见底」告警
 

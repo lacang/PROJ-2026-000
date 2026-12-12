@@ -47,5 +47,7 @@ python3 /opt/data/workspace/08_System/深度工作锁/deepwork_check.py <工作�
 - 有 `downgraded=true` → 不许收工。
 - 只有目标全达成，或有 `blocked_evidence` 证明路走到头且替代路径穷尽，才准收工。
 
+**两个实战坑**：收工闸脚本只读固定文件名 `task_card.json`，同目录再放第二张卡（如复盘卡）不会被识别——要单独验就把那张卡复制到临时目录当 `task_card.json` 跑，别指望它遍历所有卡。锁目录里的临时备份（`*.bak`）会被 `git add` 一并收进提交，验证完当场删，别留成提交垃圾。
+
 ## 交付前最后一道
 对着 `user_quote` 逐字核一遍：`no_downgrade` 里列的每一条，交付物有没有踩。踩了就明说，不许藏着。

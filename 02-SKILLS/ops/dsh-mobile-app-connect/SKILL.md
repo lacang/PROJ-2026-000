@@ -1,6 +1,6 @@
 ---
 name: dsh-mobile-app-connect
-description: Use when 要让官方 DSH 手机端 App 连服务器上的大肥鱼。手动地址+口令走公网反代，含踩坑。
+description: Use when 要让 DSH 手机端连服务器大肥鱼，或做服务器端 DSH Web 工作台页。
 version: 1.0.0
 author: hermes-agent
 license: MIT
@@ -19,6 +19,12 @@ metadata:
 用户发「新增电脑」截图、或说「扫码」时，先确认他要连的是**服务器上的大肥鱼**还是**某台 Mac 上的桌面客户端 app**：
 - 社区 Intel macOS 桌面版（如 bgy8023 移植版）**没有** mobile-remote 插件、没有扫码配对入口。判断方法：解包 `Contents/Resources/app.asar` 搜 `claud.ing`/`mobile-remote`/`relay`，无命中即无此能力；其界面也只监听 loopback（如 `127.0.0.1:51763`），没有手机可达的桥。这条路走不通，别在桌面 app 里找扫码按钮，直接说明白。
 - 免费、能真正连上的只有**服务器侧大肥鱼**手动地址+口令这条，见下。
+
+## 先分清「DSH Web」指哪个
+用户说「DSH Web」先判上下文，别默认当成服务器 `https://.../dsh/`：
+- **派活 / 给大肥鱼下任务**语境通常指**本机 Mac 桌面版的 `dsh web`**（`127.0.0.1:3080`，CLI 起、token 仅启动时打印一次），不是服务器入口。
+- **要公网页面 / 工作台 / 分享链接**语境才是**服务器侧 DSH Web**（容器 `172.17.0.2:3080` → nginx `/dsh/`）或独立页 `/ds/`。
+判断不了就按用户当下动作（在本机操作还是要看网页）定，别一股脑丢服务器地址。
 
 ## 先分清两条配对路
 - 扫码：桌面版 DSH + 加密中继 `wss://dsh.claud.ing`，手机扫桌面二维码。中继是**付费订阅**，且用户扫不了码 → **不走**。用户截图里的六步说明就是这条路，别照它做。
@@ -41,7 +47,7 @@ metadata:
 - **web 有两个消费者，对 bind 地址的要求冲突——先确认要满足哪一边**：① DSH 手机 App 走 mobile-remote 桥 3082，桥内部把上游写死成 `127.0.0.1:<web端口>`，且 `lanBridge.enabled:auto` 只在 web 绑 loopback 时才启用；② nginx 的 `/dsh/` location 直连 `<容器IP>:<web端口>`，web 只绑 loopback 时这条从 eth0 过去是 `000` → 502。**只要手机 App**：`dsh web --port 3080 --no-open`（不带 `--host`），web 绑 loopback、桥绑对外，链路自洽；此时给 web 加 `--host <具体IP>` 会让桥断掉，公网返 `bridge-unavailable: upstream webserver unreachable`，这是「App 断网」的根因。**`/dsh/` 也要能进**：改成 `--host <容器IP>` 让 web 监听 eth0，同时起一条 loopback 转发 `127.0.0.1:<web端口> → <容器IP>:<web端口>` 补上桥写死的那个上游，两边就都通。转发脚本要自己 daemon 化（`PPID=1`）才能活过 agent 会话，并写进实际拉起 web 的启动脚本做到重启自愈。**`0.0.0.0` 一律被 DSH 主动拒绝**（wildcard address not supported，防 RCE），别想靠通配地址一举两得。**改 web 命令行必须同步改看门狗的 `PROC_PATTERN`**，否则旧参数会把修复覆盖回去。
 - **改启动命令必须同时改看门狗的 `PROC_PATTERN`**：`scripts/dsh_web_guard.sh` 每几分钟按 `PROC_PATTERN` 判断进程是否存在、用 `start_dsh.sh` 拉起。只改 `start_dsh.sh` 里的 `dsh web` 参数而不改 PATTERN，看门狗会误判不健康并按旧参数重拉，把你的修复覆盖。两处一起改、一起备份，然后端到端验证。
 - **健康检查码别读反**：带/不带 token 访问 web 或 3082 桥或 bootstrap 返回 `401 auth-required` 是**正常**（说明链路通、门禁在）；`502`、`bridge-unavailable: upstream webserver unreachable`、空响应才是真断。排查先分这两类，别见 401 就重启。
-- **重启 web 后 `/dsh/` 又 401，先查 `~/.dsh_url` 里的 token 是不是旧的**：web 每次重启生成新 token，启动脚本里 `sleep 2` 太短时取不到，`.dsh_url` 就留着上一次的值。从 `dsh-web.log` 取最新一条 `token=`，写回 `<本机凭据文件>` 与宿主机 `~/.dsh_url`（都 600），再重生总册。判据是两个文件的 token 与日志最后一条一致。
+- **重启 web 后 `/dsh/` 又 401，先查 `~/.dsh_url` 里的 token 是不是旧的**：web 每次重启生成新 token，启动脚本固定 `sleep 2` 取不到、或 `tail -1` 抓到日志末尾的重试行，`.dsh_url` 就留着旧值。修法：启动脚本里**轮询最多 30 秒**抓 `dsh-web.log` 的 `token=`，拿到后同步写 `<本机凭据文件>` 与宿主机 `~/.dsh_url`（都 600），并重生依赖 token 的页面与总册。判据是日志、两个 `.dsh_url`、页面三处 token 一致；验证 curl 必须走下面的 cookie 流程，别只看裸 `curl -L`。
 - **验证 `/dsh/?token=...` 用不带 cookie jar 的 `curl -L` 会假 401**：token 校验成功后 web 回 303 + `Set-Cookie` 并跳 `./`，curl 跟随时没带 cookie 就被当未登录打回 401——是 cookie 丢了，不是 token 错。用 `curl -c jar -b jar -L -o /dev/null -w '%{http_code}' '<url>/dsh/?token=...'` 模拟浏览器，200 才算通。
 - **App 填的地址末尾不要带 `/m`**（2026-12-01 真机截图推翻旧结论）：App 弹窗明确"末尾不需要 /m，形如 http://IP:3080"，它会自己在地址后拼 `/api/bootstrap`。所以地址填 `http://<服务器IP>/UkkchWUvsBMb`（不带 /m）。服务端靠上面那个独立 `/api/` location 补 `/m` 前缀转发。曾误以为必须带 /m，让用户白试一次。
 - **nginx 别加 `auth_basic`**：App 不发 Basic Auth 头，加了 App 直接连不上。只靠 App 口令 + 隐蔽路径。
@@ -68,6 +74,14 @@ metadata:
 - 建会话 `POST /m/api/sessions` `{"cwd":"/opt/data"}`；发消息 `POST /m/api/send` `{"sessionId":...,"text":...}`；读 `/m/api/history?sessionId=`。**建会话必须拿到返回的 `sessionId` 才算修好**：返 400 / `gateway/service-unavailable` 就是没修好，这是区分「链路通」和「真能用」的硬指标；同时核对 diagnostics 的 `services.workspaceRegistry=true`、`checks.workspaces=true`、`checks.hostCapabilities['workspaceRegistry.stateWrite']=ok`。
 - 实测大肥鱼回过「怕猫、恨星期一、一顿三碗白饭，还把烧掉的 token 记成饭钱…哼」。
 - **App 真机配对助手做不了**（够不到用户手机）：给用户地址口令让他自己填，连不上就把 App 报错原话发回再调。
+
+## 服务器端独立工作台页 `/ds/`（iframe 嵌 DSH + 任务卡）
+用户要「服务器端 DSH Web 单独一个漂亮网页、有任务卡、不要毛玻璃」时，交付 `/ds/` 静态页，不复用官方 SPA：
+- 单文件 HTML 模板（`scripts/ds_template.html`）留 `__TOKEN__` 占位符 → 生成脚本（`scripts/gen_ds_page.py`）从 `/root/.dsh_url` 正则提 token 注入 → 写宿主机 `/srv/www/ds/index.html`；nginx `location = /ds { return 301 /ds/; }` + `location /ds/ { alias /srv/www/ds/; index index.html; }`。token 不进模板、不进 git。
+- 左侧任务卡点击复制提示词，粘到右侧 iframe 的 DSH 输入框回车派活；手机端分「任务卡 / DSH对话」两个 tab。
+- 官方 DSH 前端自带 `backdrop-filter`，同域 iframe 加载后 JS 注入 `style#no-blur`（`*{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}`）进 `frame.contentDocument.head`，load + 两次延时覆盖异步样式；不改官方资源、不走 nginx `sub_filter`。
+- **零毛玻璃是用户稳定偏好**：blur 拖内存、老机器发热，给这个用户做页面默认不用 `backdrop-filter`/毛玻璃卡片，用实色 + 实边框。
+- 完整配方与验收见 `references/workbench-page.md`。
 
 ## 维护
 - 后台 `dsh web` 可能留多个进程 / 迟到日志（输出旧地址 3080/3081/3082）；只要公网入口 200 + 大肥鱼能回话就是好的，别反复重启。

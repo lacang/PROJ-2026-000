@@ -1,7 +1,7 @@
 ---
 name: grlife-custom-firmware
 description: Use when 从 GRLife 定制/更新理光 GR 固件或下胶片库。
-version: 1.2.0
+version: 1.3.0
 author: hermes-agent
 license: MIT
 metadata:
@@ -74,15 +74,21 @@ GRLife 用 Cloudflare Turnstile 守三个动作：**发邮箱验证码、构建�
 - 登录后账户按机身码记住每台相机，下次直接选，不用重找码。
 
 ## 固件包内容与刷机（产物到手后照这个给用户）
-- ZIP 内含：`README.txt`、`GRLife-Guide-zh-Hans.pdf`、`build-receipt.json`、`SD/fwdc239b.bin`（固件）、`SD/GRLIFE/GRLPRO.GRP`（App 本体）、`SD/GRLIFE/FILMS.GRF`（仅几卷内置胶片）。先校验 `build-receipt.json` 与包内 BIN 的 SHA-256 对得上 README 的记录，确认没传坏。
+- ZIP 内含：`README.txt`、`GRLife-Guide-zh-Hans.pdf`、`build-receipt.json`、`SD/fwdc239b.bin`（固件）、`SD/GRLIFE/GRLPRO.GRP`（App 本体）、`SD/GRLIFE/FRAMES.GFP`（边框库，拍立得等边框包在这个新文件里）、`SD/GRLIFE/FILMS.GRF`（仅几卷内置胶片）。先校验 `build-receipt.json` 与包内 BIN 的 SHA-256 对得上 README 的记录，确认没传坏。
 - 刷机步骤（用户本人插卡做，我只转述）：先相机恢复出厂设置 → 把 BIN 放 SD 卡根目录不改名 → 关机装卡、按住 MENU 开机按提示刷完（别断电） → 再把 `GRLIFE` 文件夹整个拷到卡根目录 → 开机按 OK 打开 GRLife Pro、读完引导并同意免责声明，再到「功能」页开功能。买过胶片库的要用刚下载的完整胶片库 ZIP 里的 `FILMS.GRF` + `FILMS.GRB` 覆盖，别用卡上旧 GRF，更不能用包里那几卷。刷完新固件功能默认全关，提醒用户到「功能」页逐个打开。
 - 从 v1.4x 升级必须先恢复出厂设置并刷回理光原厂固件，否则可能开不了机。
 - **以后 GRLife 出新版先看是不是只更新 `GRLPRO.GRP`**：README 明确说只换这个文件即可、相机自更新，一般不用重刷固件；只有底层基线变化才需要重走整套构建。
 
 ## 把文件写进 SD 卡（用户把卡插进 Mac 要我替换时）
-- 先判断挂载方式：直接插 Mac SD 卡槽通常可写；通过相机 USB 连则是 `read-only` 且被 `MassStorageCamera` 占用，写不进去，也别浪费时间 sudo 重挂（要密码，我们没有）。只读兜底：把文件放 Mac 桌面文件夹让用户自己拖进卡。
-- 覆盖前先 `cp -p` 备份卡上旧 `fwdc239b.bin` 和 `GRLIFE/GRLPRO.GRP` 到 Mac 本地；只覆盖固件和 App 两个文件，`FL*.TXT`、`DCIM` 等用户数据一律不动。
-- 写完全部用 SHA256 核对卡上 vs 源文件。
+- **先试写、判清只读类型，别直接覆盖**：挂载后 `touch /Volumes/Untitled/.wtest` 试写。只读分两种：
+  - 设备层硬件只读：`diskutil info /Volumes/Untitled` 显示 `Media Read-Only: Yes` + `Volume Read-Only: Yes (read-only mount flag set)`，设备是内置读卡器（`Internal Memory Card Reader`，非相机），`diskutil verifyVolume` 报 OK（文件系统没问题）。这种**软件重挂载改不了**：`diskutil unmount` 后 `diskutil mount readwrite` 是错误语法（读写本是默认，只读才是 `diskutil mount readOnly`），重新 `diskutil mount` 挂回仍只读。唯一解法是让用户把卡侧面写保护小拨片从 lock 拨到 unlock 重插。别在 diskutil 上空转。
+  - 相机 USB 连接：`Protocol: USB`、`MassStorageCamera` 占用，写不进去，别 sudo 重挂（要密码，我们没有）。
+  - 兜底：把要覆盖的文件按原目录结构放 Mac 桌面文件夹（如 `~/Desktop/GRLife-<版本>-刷机文件/`，内含 `fwdc239b.bin` + `GRLIFE/GRLPRO.GRP` + `GRLIFE/FRAMES.GFP`），让用户在别的机器拖进卡。
+- **混合更新要覆盖三件套，不是只换 App**：跨多版本（如 v2.6.8→v2.8.6）或 release notes 写了固件级改进时，`fwdc239b.bin`（固件）+ `GRLIFE/GRLPRO.GRP`（App）+ `GRLIFE/FRAMES.GFP`（边框库，拍立得边框在这个新文件里）三个都要覆盖。`FILMS.GRF`/`FILMS.GRB`（用户买的胶片库）和 `DCIM` 一律不动，汇报里明确讲"用户数据一个没动"。
+- **先备份再覆盖**：`cp -p` 三件套旧文件到 Mac 本地 `~/grlife_card_backup/YYYYMMDD/`（加 `.old` 后缀），备份齐全再逐个覆盖。
+- **写完逐字节校验**：每个文件源 vs 卡上算 SHA256 比对，全 MATCH 才报成功；再确认 `FILMS.GRF`/`GRB` 的 SHA 与写前一致。
+- **收尾主动弹卡**：用户说"弹出来"就 `diskutil eject /Volumes/Untitled`，再 `mount | grep -i untitled` 确认已卸载，别让用户自己拔。
+- 完整流程、"胶片库要重新下载"根因排查见 `references/sd-card-file-replacement.md`。
 - 完整流程、"胶片库要重新下载"根因排查见 `references/sd-card-file-replacement.md`。
 
 ## 坑
@@ -95,10 +101,12 @@ GRLife 用 Cloudflare Turnstile 守三个动作：**发邮箱验证码、构建�
 - 用户要的是“最新版”：GRLife 更新后先判断是不是只要 `GRLPRO.GRP`，是就只发那个文件；要重构建时官方 BIN 仍用相机当前版本那份（除非用户同时把相机升了官方固件）。
 - 用户说“固件又更新了，直接把文件拷进去”时，先拿更新邮件/blog 报的版本号跟本机下载目录里缓存的包对一下：刚到的更新邮件就是最新版，别拿缓存的旧版包去覆盖卡。版本以邮件/官网现查为准，不以下载目录里现成的包为准。
 - 有的更新邮件明说“仅更新 App 和边框包、已刷该固件的相机无需重刷”（换 `GRLPRO.GRP` + `FRAMES.GFP`）。即便如此，这两个新文件仍要在固件商店走「重新生成」才能拿到——即登录 + 导入原厂 BIN + 生成下载 ZIP，再从 ZIP 里取 App/边框包覆盖卡的 `GRLIFE/` 目录，保留 `FILMS.GRF`/`FILMS.GRB`。别以为“只换 App”就能跳过商店直接找单个文件。
+- **更新邮件只讲边框≠这次只需换 GRP/GFP**：邮件标题常只突出新边框包，但 release notes / blog 同时写了固件级改进（如“拍立得边框配 Crop 时 Imprint 不再被裁切”要重刷固件），这种是混合更新，必须走完整重建。判断规则：用户当前版本落后很多（如 v2.6.8 到 v2.8.6 跨十几个版本）→ 一律完整重建；只有落后一两个小版本且 notes 明说“无需重刷”才考虑只换文件。动手前把 blog 固件更新标签页和 release notes 都读一遍，别只看邮件标题就下结论。
 - 登录页停在 `Sending…` 或出现 `Try again`/`Cancel` 时不要去邮箱翻验证码——那是 Turnstile 没过、发信请求根本没发出，邮箱里不会有码。按 `references/login-and-turnstile.md` 换真实浏览器过验证，别在 IMAP 读码脚本上耗轮次。
 - 用户说"换个浏览器/卡你妈的验证码/邮箱短信电脑上都能读到"是明确的工作流指令，不是情绪话：别再在同一个卡住的浏览器实例上反复试发码，也别让用户念码（本机 `~/.grlife_readmail.py` / `~/.sms_code.py` 自己读）。"换浏览器"的落地做法是起一个**全新实例**：独立 `--user-data-dir` + 新 CDP 端口（如 9223），原实例不动——实测旧实例发码一直 `Sending`、新实例秒发成功。新实例首次要先关 Edge 的 Tracking Prevention，否则 Turnstile 脚本被拦、发码请求根本不发；详见 `references/login-and-turnstile.md` 与 `references/cdp-build-automation.md`。
 - 账户页显示"你已经登录了"**不能单独作数**：它可由 localStorage 的 `grlife.account-hint.v1="in"` 驱动，实测出现"账户页显示已登录、但浏览器级 `Network.getAllCookies` 里没有 grlife 会话 cookie、构建页 `loginGate` 仍在且 `planRailNext` disabled"的假象。真登录以构建页能否推进（导入框 enabled、gate 关闭）为准，别只信账户页文案或 localStorage hint。
 - 30M+ 的固件包从 Mac scp 回工作台可能超时，但往往已传了部分；重跑一次 scp 即可补齐，再用 SHA-256 核对源与目的一致。
+- 从容器驱动 Mac 真机 Edge 下载时，`Browser.setDownloadBehavior` 的 `downloadPath` 写 **Mac 侧绝对路径**（由 Mac 的 Edge 解释），目标目录要**先在 Mac 上建好**：容器进程无权 `os.makedirs('/Users/...')`，会在建目录时 PermissionError 中断、下载按钮还没点就把脚本打断。下载按钮 `downloadFirmwareBin` 未必是 `blob:` 链接，常是普通下载按钮，配 `Browser.setDownloadBehavior {behavior:'allow',downloadPath,eventsEnabled:true}` + 真实坐标点击即可。
 - 登录页按钮是英文 `Send code` / `Resend (60 s)`，`?lang=zh` 下也可能是英文；按中文“发送验证码”找按钮会找不到。
 - 页面出现 `Try again` / `Cancel` = Turnstile 验证失败的重试 UI，不是发送成功。
 - `Resend (60 s)` 倒计时不能当“验证码已发出”的证据——那只是 UI 状态，服务端可能根本没收到发信请求。别据此断言邮件已发或被邮箱拦截。
@@ -118,5 +126,6 @@ GRLife 用 Cloudflare Turnstile 守三个动作：**发邮箱验证码、构建�
 - reload 后账户页一时显示"登录"不等于真掉登录态：等渲染完成、多读几个 grlife 账户 tab，若出现"我的账户"+"你已经登录了"就是好的，别急着重新发码让人收码。
 - CDP `Runtime.evaluate` 从完整消息取 `value` 是 `msg["result"]["result"]["value"]`（两层 result）。若写成先 `res=msg["result"]` 再 `res.get("result").get("result").get("value")` 就多套一层，全返回 `None`——看着像页面主线程卡死、连 `location.href` 都读不到，其实是自己取值多套了一层。遇到“所有 evaluate 都返回 None”先核对取值深度，再怀疑页面。
 - **核验 ready 后 `planRailNext`（「下一步：生成固件 →」）合成事件链点不动、step 停在 03、生成按钮一直 disabled**：根因是该按钮常在视口外（`getBoundingClientRect().y > innerHeight`，实测 y=1091/vh=671），合成链和按旧坐标发的 `Input.dispatchMouseEvent` 都点空气。解法：`scrollIntoView({block:'center'})` 后**实时重读** rect 中心，确认 `0 < cy < innerHeight` 再发 `Input.dispatchMouseEvent(mousePressed/mouseReleased)`；点完 step 立刻进 04、生成按钮解禁。生成按钮同理用真实坐标点。
+- **`scrollIntoView` 后按钮仍在视口外就调高视口**：GRLife 构建页是固定桌面宽度版式，`buildFirmwareButton` 在文档底部时 `scrollIntoView({block:'center'})` 也拉不进来（实测 cy=685 仍大于 vh=671，脚本只能报 `CLICKBUILD OUT`）。这时发 `Emulation.setDeviceMetricsOverride {width:innerWidth,height:1000,deviceScaleFactor:1,mobile:false}` 把视口调高，等 1 秒再 `scrollIntoView` + 实时重读 rect 中心（cy 落到视口内），真实坐标点击即成功。别在 cy 仍超界时硬点，那是点空气。此招只对 PC 版式有效，vw 手机 H5 加高视口会等比下移永远点不到（见 remote-browser-cdp-ops 技能）。
 - **可复用脚本与命令清单已落盘**：`/opt/data/workspace/04_Assets/GR3-GRLife/scripts/`（v2_guard / v3_resume / v4_probe / v5_reclick / verify / copy_to_card + `README-复用说明.md`）。下次再生成固件先读那份 README 照顺序敲，脚本顶部「复用前必改」注释标了要改的参数，别凭记忆重写。
 - **一条已实测走通的端到端链（2026-12-10，全程 CDP 9222 老实例，登录态复用不用发码）**：pro.html step01 选 GR3+Standard → `planRailNext` 推进到 03 → `DOM.setFileInputFiles` 导**真实原厂** `fwdc239b.bin` + 派发 input/change → 保持前台（osascript activate + `Page.setWebLifecycleState active`）等约 60 秒核验到 ready（`原厂固件已核验，当前方案通过本机预检。`）→ 勾四声明（合成链）→ `planRailNext` **真实坐标点击**进 04 → 真实坐标点 `buildFirmwareButton` → 等约 185 秒（Edge renderer ~87% CPU 真在编译）出 `blob:` 链接 → 浏览器级 WS `Browser.setDownloadBehavior` + 点 `downloadFirmwareBin` → zip 落盘。验包：`build-receipt.json` 的 `candidate_sha256` = README 声明 = 实测成品 BIN，三处一致才算真包；`source_sha256` 应等于导入的原厂 BIN。生成的版本以网站当时为准（12-10 凌晨 2.7.3、当晚 2.8.4），别预设版本号，也别把「没生成出预设版本」当失败。
