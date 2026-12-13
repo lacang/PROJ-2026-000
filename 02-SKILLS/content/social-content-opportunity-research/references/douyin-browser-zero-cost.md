@@ -35,11 +35,17 @@ topic: 不花 TikHub 费用，从用户自己的登录态页面读全一条抖�
    - 登录态浏览器在 Mac、ffmpeg 常在容器：按 `Mac 上 curl 下载 mp4 → scp 回容器 → 容器 ffmpeg 抽帧` 走，别在 Mac 上找 ffmpeg。
    - 要一眼扫全片找线索，直接对源视频用 tile 滤镜出一张联络图，省掉先切帧再拼接：`ffmpeg -v error -y -i in.mp4 -vf 'fps=1/4,scale=540:-1,tile=2x4' -frames:v 1 grid.jpg`；2x4 是 vision 能读全的上限，别再放大。
    - 联络图上某个小字（如角落的仓库标签）看着像地址但核 404，先回原始帧高分辨率复核：`ffmpeg -v error -y -i in.mp4 -vf "select='between(t,26,32)',scale=1080:-1" -frames:v 4 hi_%02d.jpg` 再送 vision。低分辨率拼图的小字很容易被读成根本不存在的地址，没在第二张高清帧里出现就别写进台账。
-5. **短视频不做逐字稿**：读到要点就停，不要再上 FunASR 一整套——用户明确说发的短视频都不需要逐字稿。
+5. **短视频默认不做逐字稿，但用户明确要求时立刻做**：默认读到要点就停，别主动上 FunASR（用户说过发的短视频一般不需要）。但用户明确说「下载下来转文字」时照做，不要拿默认规则挡明确指令。
+   - **关键：页面章节要点（innerText 摘要）会漏核心内容。** 实测一条搞笑口播，摘要只给「许愿暴富」大意，完整转写才露出硬期限、奖惩条款、反测试这些真正值钱的结构。用户要文字时，摘要不可当完整内容交差——摘要是索引，不是全文。
+   - **拿视频直链**：`js('(document.querySelector("video")||{}).currentSrc')`。视频没起播时为空（页面显示 `00:00 / 00:00`），等几秒再读；标签页可能被回收成 `about:blank`，发现就 `new_tab(url)`+`wait_for_load()` 重开，等 `readyState=4` 再取。页面里常有两个 video，取有真实 mp4 src 的那个，跳过 `blob:`。
+   - **下载带 Referer + 桌面 UA**：`curl -sL -A 'Mozilla/5.0 (...) Chrome/...' -e 'https://www.douyin.com/' -o video.mp4 '<直链>'`。
+   - **转写用现成脚本，别临场写**：`/opt/data/scripts/asr_funasr.py`（FunASR Paraformer，入参 `src out secs`，内部 ffmpeg 解码 mp4）。复制一份、把 `hotword` 换成该视频领域的专名再跑；≤2 分钟整段一次跑完，约 1 倍速，模型加载要约 1 分钟。
+   - **同音误识按语境校正，留两份**：专名（GPT / SaaS / MRR / 模型名 / CLI 等）常被同音写错。校正稿 + 原始 ASR 两份都留，校正稿注明改了哪些。
 
 ## 坑
 
 - 别默认先跑 `social_fetch.py`：单条视频从登录态页面就能读全，走 TikHub 是白花钱，用户会纠正。
+- **别先上 yt-dlp 下抖音单条**：匿名会话里 yt-dlp 报 `Fresh cookies needed`，CDP `Network.getAllCookies` 也可能返回 0 条（未登录）——这条是死路，别在导 cookie 上耗时间。登录态浏览器页面的 `video.currentSrc` 直接给 mp4 直链，拿它走 curl 最快。
 - 用户一次甩多条链接时**逐条落盘、逐条读**，每条独立记，别把上一条的待办串台或漏掉。
 - 转发率/收藏率按 SKILL.md 的比值公式算（分享/点赞、收藏/点赞）；页面裸数字要自己除，不要凭印象判爆款。
 - 收藏位和分享位最容易记反：顺序固定为赞/评/收藏/分享，分享在第四位。确认方法是先试 `document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)` 找到第四位数字所在元素，看它祖先是否带 `video-share-icon-container` / share 图标，带则是分享。页面换版后这个语义类名可能不匹配（实测 `[class*=某旧类名]` 选择器落空）——别就此改猜，退而取四个单数字文本节点各自的祖先链 `className`：四个槽位各有一个稳定且互不相同的一级类名，实测某一版为赞 `Lr3l3ZEc` / 评 `x6d7guxH` / 藏 `urITFwDq` / 享 `mvwEat0w`。这类 hash 名随版本变，务必在 ≥2 条不同视频上确认签名一致再用，不当永久常量。不要把顺序写成赞/评/分享/收藏。

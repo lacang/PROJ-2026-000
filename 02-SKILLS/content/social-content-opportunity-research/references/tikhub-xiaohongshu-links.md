@@ -25,6 +25,25 @@ GET /api/v1/xiaohongshu/app_v2/get_image_note_detail?share_text=<urlencode 短�
 - 返回 `code:200` 且 `message: ...will incur a charge` 是正常的（会计费），不是错误。
 - 视频笔记标题/正文在 `title` / `desc`（或 `share_info.content`），时长在 `video_info_v2.capa.duration`（秒）。
 
+## 深挖：图片与评论（`social_fetch.py` 不抓这两样，需手动）
+
+`social_fetch.py` 只给标题/正文/作者/赞评数。要拆成品工具、看真实界面或看用户反馈时，得自己再拉两样：
+
+**1. 短链解析拿 note_id + xsec_token**（图片/评论接口要 note_id）：
+```python
+# 必须移动 UA（iPhone Safari），桌面 UA 落 /login 拦截
+UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 ... Safari/604.1'
+r = urllib.request.urlopen(urllib.request.Request('https://xhslink.com/o/XXXX', headers={'User-Agent': UA}))
+final = r.geturl()   # https://www.xiaohongshu.com/discovery/item/<note_id>?...&xsec_token=<token>
+# note_id 在 URL path 最后一段；xsec_token 用 parse_qs 从 query 取
+```
+
+**2. 图片列表**：`get_image_note_detail` 的 `data.data` 里，图片字段名是 **`images_list`**（不是 image_list/images），每张取 `url_default`/`url_pre`/`url`/`url_rs` 或 `info_list[0].url`。下载时 URL 把 `http` 换 `https`，带 `User-Agent` + `Referer: https://www.xiaohongshu.com/`，存 .webp 后用 vision_analyze 逐张看。`data.data` 可能是 list 且第一项再包一层 `note_list`——**先解这两层再取 images_list**，否则拿到 0 张误判无图。逐张看时某一张报 `Request timed out` 是视觉模型抖动，换 `hy-vision-2.0-instruct` 重试同一张即可，别跳过它凭空猜界面内容——拆成品工具时每张截图都是证据，缺一张判定就少一处依据。
+
+**3. 评论**：`GET /api/v1/xiaohongshu/app_v2/get_note_comments?note_id=<id>`，数据在 `data.comments[]`（注意此处是 `data.comments`，和详情的 `data.data` 层级不同），子回复在 `sub_comments[]`；默认只回约 15 条，作者置顶/回复常在子评论里，信息量大。`Bearer` key + 浏览器 UA。
+
+**层级差异速记**：详情＝`data.data[]`（可能套 `note_list`）；评论＝`data.comments[]`（套 `sub_comments`）。别用同一个路径去取，这是最易踩的解析坑。
+
 ## 抖音短链两个坑（已固化进脚本）
 
 1. 抖音视频用 `app/v3/fetch_one_video_by_share_url?share_url=`，不是 `fetch_video_detail`（后者 404）。

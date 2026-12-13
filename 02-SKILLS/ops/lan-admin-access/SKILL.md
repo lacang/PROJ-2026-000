@@ -50,6 +50,8 @@ ssh -L <local_port>:<gateway_ip>:80 -N <jump_host>
 - 跳板机别名未必写在 `~/.ssh/config`（可能整个文件为空）。先短超时批量探测候选名确认哪个免密可达，再建隧道：`for h in mac <其他候选>; do timeout 4 ssh -o BatchMode=yes -o ConnectTimeout=3 "$h" 'echo OK' 2>/dev/null && echo 通:$h; done`，别直接假设某个名字能用。
 - 用后台方式起（`terminal(background=true)`），别在对话里前台挂住。
 - 从 agent 建隧道用裸 `ssh -N -L`，不追加远端命令；追加命令会让调用一直等到它结束。
+- **隧道「半死」要先判死再修**：`ss -tlnp | grep 2222` 有监听、`ssh -T <jump>` 也通，但 `ssh <jump_host>` 卡在 banner exchange 超时——这不是隧道没起，是僵死连接。硬证据：`ss -tnp | grep :2222` 有一堆 `CLOSE-WAIT`，且服务器侧 `ps ... grep 'sshd: tunnel'` 有会话但连不上。解法：kill 掉服务器上那个僵死的 tunnel sshd 会话（确认是它，别误杀管理会话），Mac 侧 launchd 会在约 10–15 秒自愈重连；等一会儿再 `ss -tlnp` 看是否冒出新 PID、etime 很短，然后用 `ssh <jump> 'echo OK'` 复验。别在用户 WiFi 刚恢复时反复重建隧道——先确认是僵死而不是没网。
+- **WiFi/隧道恢复后按链路顺序复验，别只看一个点**：跳板 2222 监听 → `ssh <jump>` 通 → 从跳板测网关和外网 ping → 从跳板读 WiFi SSID/信道。一个点通不代表整条通。
 - 隧道和反代都起来后，先用 `curl -s -o /dev/null -w '%{http_code}'` 分别打本地两个端口确认通了（隧道口常返回 302、反代登录页 200），再跑登录脚本；别指望刚起就能登录。
 - 转发进程是长活：只读体检完就把隧道和反代进程 kill 掉，别留一堆后台端口；用户要继续用才保留，并问一句。
 

@@ -32,6 +32,7 @@ metadata:
   - `xl/workbook.xml` 取 sheet 名 → `xl/_rels/workbook.xml.rels` 取 rId→`sheetN.xml` 映射；
   - `xl/sharedStrings.xml` 建字符串表（`t="s"` 的单元格 v 是索引）；
   - `xl/worksheets/sheetN.xml` 逐行取单元格，列字母转下标。
+- **按目标月份名精确选 sheet**：这类源工作簿常含几十个月份 sheet 外加「排班表」和汇总表，不要用第一个 sheet，也别把排班表当明细；用 `workbook.xml` 里的 sheet 名匹配目标月份（如 `2026-12`）再解析。
 - 日期若是 Excel 序列号：`date(1899,12,30)+timedelta(days=n)`，再按看板要求格式化成文本。
 
 ### 3. 核对完整性与名单
