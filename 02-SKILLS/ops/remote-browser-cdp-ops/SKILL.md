@@ -87,6 +87,8 @@ metadata:
 
 反例（12-12 踩过）：凭据库没有腾讯云密码，却去试别的平台通用密码、找验证码、差点走重置密码流程，最后还是让用户扫码——绕了十几轮。正路是：先翻凭据库→没有验证码入口→直接找用户扫码。
 
+**设备入网授权：`tailscale up` 打印的网页 auth URL 常被挡回 `login.tailscale.com` 要另登一次**（那个会话和你已在电脑浏览器里登录的会话不同步）。别在 URL 上纠缠：在用户已登录的控制台（如 Settings → Auth keys）经 CDP 生成一次性、短期、single-use 的 auth key，用它 `up --authkey=<key>`，用完即删。适用于 Tailscale、ZeroTier 之类 CLI 设备 enrollment 的授权关口。
+
 **绝不擅自重置密码**：用户没明确说"重置"就不碰找回/重置流程，那会改掉用户的账号凭据。
 
 ## 登录通道：先判后动

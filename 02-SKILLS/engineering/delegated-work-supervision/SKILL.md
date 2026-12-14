@@ -81,6 +81,8 @@ metadata:
 - `cronjob_manage` 没有 `delete` 动作（返回 `Unknown cron action 'delete'`），收口一律用 `pause`。
 - 改完立刻回话，不要顺手再跑验证链——投递失败、文件没生成，都等回流时再看。
 
+**给正在跑的 cron job 补挂技能/换 prompt，当前那次 run 不会自动带上新配置。** `update` 只改 job 定义，已经启动的 run 仍用旧的 skills/prompt。要让本次就按新配置跑，顺序锁死：`update`（挂 skills / 改 prompt）→ `cancel` 当前 run → 等几秒确认 cancel 落地 → 再 `run`。`cancel` 返回 `Cancel requested; stops at its next cancel check` 是**异步**的，cancel 后立刻 `run` 会返回 `execution_skipped: Job is already running (...)`，白等一轮；先等几秒并确认旧进程没了再重跑。最终只认重跑返回的 `executed: true` + `delegation_id` 才算真按新配置起跑，别把 cancel 当完成。
+
 ### 用 dsh headless 派活：别套 nohup，别用吞错误的 bridge
 
 `bash /opt/data/scripts/dsh_bridge.sh "问题" [session_id]` 是转给 dsh headless 的便捷脚本，但有两个坑（2026-12-01 实战）：
@@ -117,6 +119,10 @@ metadata:
 > 任务书里写清"已知环境限制"能省掉整个探索回合。例：这台机器 `git clone github.com` 不通，改用 Contents API（base64 + sha）读写文件。
 
 **长 prompt 或含中文引号的 prompt 不要直接塞进 `tool_call`。** `cronjob_manage` 的 `calls` 参数是严格 JSON：prompt 里带中文引号、大段换行或超长文本时，报 `Expecting ',' delimiter`、转义断在中间（create 和 update 都会踩）。做法是把长内容写进 `/opt/data/cache/scratch/<topic>_spec.md`，cron 的 prompt 只留一句「完整读取 <路径>，严格按其中规格执行」。附带好处：任务运行时才读文件，要改方向就 patch 规格文件，不必动 cron prompt，也不会把已跑完的 once 任务重新排期。
+
+**`tool_call` 的 `calls` 结构错了会伪装成 JSON 解析错误，先查结构再改 prompt。** 每个元素必须是 `{"name": "cronjob_manage", "arguments": {...}}`，`name` 与 `arguments` 并列在元素层级。把 `name` 塞进 `arguments`、漏掉 `name`、或写成 `{"arguments": {...}, "skills": [...]}` 都报 `Expecting property name enclosed in double quotes: line 1 column N`。这个报错长得和上面那条长中文转义问题几乎一样，极易误判成 prompt 的锅，于是反复缩短、去换行、拆单条——结构错的时候怎么改 prompt 都没用，连续两次同错就停下数括号，确认 `name` 在元素层级、`arguments` 只包工具参数。
+
+**要「立即起跑」又想保留兜底 schedule 时用 create(paused) → resume → run。** paused 态的 job 直接 `run` 返回 `execution_skipped: "Job is paused/disabled; resume it before running."`，是 no-op、不会真执行——回执里别把它当已派出。顺序锁死：create 时 `paused=true`（配 `paused_reason` 留痕）→ 拿到 job_id 后先 `resume` → 再 `run`；返回的 `executed: true` / `execution_mode: background` / `delegation_id` 才是真起跑的证据。这样既绕开 cron 的起跑延迟，又留着 schedule 兜底。
 
 **任务书里的“找现成方案”必须写成可数断言。** 写“优先用成熟方案”等于没写——被派出去的线会直接开写，因为目标是“建一个 X 能力”，执行者就默认从零建 X。改成可验收的句子：
 

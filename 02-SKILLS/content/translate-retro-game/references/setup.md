@@ -1,0 +1,34 @@
+# Tool setup
+
+Never download ROMs: the user supplies their own dump. Needs Python 3.10+ (run with `-X utf8`) and git.
+
+**Emulators and tools: one release copy per project, in this repo.** Settings shared between projects (input maps, Lua permissions) and emulators in sibling repos broke past projects.
+- `python -X utf8 $SKILL/scripts/fetch_emu.py <mesen|desmume|pcsx|ppsspp|ppsspp-headless|asar|armips|flips|xdelta3|mkpsxiso|gba-bios|psx-bios>` from the repo root: picks the release for this OS/CPU, unpacks into `tools/<name>/` (gitignored) and writes `tools/<name>/SOURCE.txt` (version, URL) for the instructions file. `--dry-run` shows the pick; exit 1 names the manual download page. BIOS files come from retrobios, checked by SHA-1. `emu.py` searches this repo's `tools/**` only.
+- Build an emulator from source only for a QA feature no release has (headless, a savestate or screenshot flag, a hook), and tell the user first: it needs a compiler toolchain.
+- **Default settings must work for input and scripts** before any QA (emu.py writes the script side each run). Run `emu.py rom/<original> --out work/qa/selfcheck --selfcheck` once per new emulator: boot, Start changes the screen, a Lua probe's log line lands. Then open the GUI from `tools/<emu>/` and check it takes keyboard input, so the user can play the build in the same instance; blank GUI controls → Settings → Input → reset to defaults. Commit the working settings file to `tools/emu-config/` so a fresh clone restores it.
+
+## The dump
+
+Put it in `rom/` (gitignored). Check its hash against No-Intro (cartridges) or Redump (discs); `setup_repo.py --rom rom/<file>` writes `rom.sha1`, which the build checks; put the hash in the README.
+
+## Emulators (headless QA through `emu.py`)
+
+| Platform | `fetch_emu.py` target → folder | Notes |
+|---|---|---|
+| SNES, GBA (also NES, GB, SMS, WonderSwan) | `mesen` → `tools/mesen/`: MesenCE QA fork (github.com/mtlgames/MesenCE, `agent-qa` branch, `QA-FORK.md`) | Headless via `--testRunner`. Upstream MesenCE also works, but under Lua holds ~52 bytes of RAM per ROM byte (1.1 GB for an 18 MB GBA ROM); the fork holds only what the game touches. **GBA needs `Firmware/gba_bios.bin`** (no built-in BIOS; games boot black): `fetch_emu.py gba-bios`. |
+| NDS | `desmume` → `tools/desmume/`: DeSmuME QA fork (github.com/mtlgames/desmume, `agent-qa`, `QA-FORK.md`) | Adds `--headless`, `--ini`, `--lua`, path savestates, PNG shots, exec hooks under JIT; Lua DLLs included. Stock DeSmuME still works through emu.py but needs a 64-bit `lua51.dll` beside the exe (rename `lua5.1.dll`) and opens a window. |
+| PS1 | `pcsx` → `tools/pcsx/`: PCSX-Redux dev build | Runs with `-no-ui`. Its OpenBIOS is enough for a smoke test; for scene checks use a real BIOS: `fetch_emu.py psx-bios` (SCPH-5500, Japanese) → `tools/bios/`, picked up by emu.py; `--bios` or env `PSX_BIOS` override. |
+| PSP | `ppsspp-headless` (QA fork, github.com/mtlgames/ppsspp) → one shared install in `%LOCALAPPDATA%\translate-retro-game\ppsspp-headless\` (one firewall prompt); `ppsspp` (1.17+) → `tools/ppsspp/` for playing and the EBOOT dump | No BIOS. emu.py drives the headless exe over its WebSocket debugger. Image work (`typeset.py`, `gim.py` PNG export) wants Pillow (+ numpy for `inpaint`). |
+
+The user may playtest in another emulator (bsnes, melonDS, DuckStation...): ask which, and test the release there too if it behaves differently.
+
+## Assemblers and ROM tools
+
+- `fetch_emu.py asar|armips|flips|xdelta3|mkpsxiso` (Windows; flips and mkpsxiso also Linux x64). asar: SNES. armips: GBA, NDS, PS1. mkpsxiso/dumpsxiso: PS1 disc unpack + rebuild.
+- `pip install capstone` (`disasm.py`, GBA/NDS/PS1), `ndspy` (NDS: NitroFS, NARC, LZ10; it has no LZ11, so write that codec yourself), `keystone-engine` (GBA/NDS alternative to armips).
+- By hand: WLA-DX (github.com/vhelin/wla-dx, disassembly-based SNES builds), jPSXdec (github.com/m35/jpsxdec, PS1 STR/XA; Java), ffmpeg (subtitles, video).
+- Patches: BPS with the included `bps.py` (SNES, GBA ≤16 MiB); xdelta3 for discs, NDS and >16 MiB; Flips for IPS.
+
+## Done when
+
+`emu.py ... --selfcheck` exits 0 on the **original** dump, the GUI in `tools/<emu>/` takes keyboard input, and `python -X utf8 $SKILL/scripts/doctor.py . --smoke "<smoke cmd>"` passes. That proves the emulator, input, Lua and paths before any edits exist.

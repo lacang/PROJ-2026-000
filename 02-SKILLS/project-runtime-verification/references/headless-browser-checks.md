@@ -77,6 +77,35 @@ performance.getEntriesByType('resource')
 - **坐标要夹到视口内。** `rect.y + rect.height/2` 可能落在视口外（按钮被底边切掉一半时中心正好越界），点击静默无效。取 `min(center_y, innerHeight - 10)`，并且每次滚动后重新算——上一次的坐标不能复用。
 - **`body.innerText` 里有某句话 ≠ 用户看得见。** 淡出的 toast 仍有 `display:block` 与正的高度，只有 `opacity: 0`。判可见性要 `getBoundingClientRect()` 加上 `getComputedStyle(el).opacity`，两条一起看。
 
+## 往 React 受控输入框填值（直接 value= 不触发 onChange）
+
+React 受控 textarea/input 的值由内部 tracker 管，直接 `el.value = "x"` 改了 DOM 却不会触发 React 的 onChange，看起来"填了没反应"、提交时还是空。用原型上的原生 setter 绕开 tracker，再派发冒泡的 `input` 事件：
+
+```python
+js("(()=>{const t=[...document.querySelectorAll('textarea')].find(e=>e.placeholder.includes('关键词'));"
+   "const s=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;"
+   "s.call(t, 文本); t.dispatchEvent(new Event('input',{bubbles:true}));})()")
+```
+
+先按 placeholder 或标签定位输入框再填。填完可读回 `t.value` 确认。真实推理前若页面弹 `confirm`（如"模型可能出错"提示），先 `js("window.confirm=()=>true; window.alert=()=>{}; 'ok'")` 自动确认，否则点击会卡在弹窗。
+
+## iPhone PWA 用 CDP 模拟，真机项单独标未验证
+
+无真机时可用 CDP 模拟移动端视口 + UA + 离线，验证到"模拟通过"这一档：
+
+```python
+cdp("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=3, mobile=True)
+cdp("Emulation.setUserAgentOverride", userAgent="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) ... Mobile/15E148 Safari/604.1")
+# 检查：manifest link 存在、'serviceWorker' in navigator、getRegistrations().length、scrollWidth<=innerWidth
+# 离线重载：
+cdp("Network.enable")
+cdp("Network.emulateNetworkConditions", offline=True, latency=0, downloadThroughput=0, uploadThroughput=0)
+goto_url(url); # 之后断言 DOM 仍有内容、textContent 非空
+cdp("Network.emulateNetworkConditions", offline=False, latency=0, downloadThroughput=-1, uploadThroughput=-1)
+```
+
+**边界**："添加到主屏幕"必须在真 Safari + 可信 HTTPS 下完成，回环 http 做不了。模拟通过只能写"PWA 在 iPhone 视口/UA 下渲染与离线重载正常"，真机安装验证单独列为未测项，别声称 PWA 全通过。
+
 ## 验证的终点是“走完主流程”
 
 登录/起盘/下单这种一步操作不够。真浏览器里走一遍**有数据产出**的流程，再用文本比对关键结果（星曜落宫、金额、行数），才能说“部署成功”。纯 `200` + 截图首屏只能证明壳子还在。

@@ -240,6 +240,8 @@ SSH_ASKPASS_REQUIRE=force DISPLAY=:0 \
 
 ## 参考
 
+把无 root 的 Linux 主机加入 Tailscale 供远程 SSH（静态 tarball + userspace-networking、自定义 socket 坑、控制台一次性 key 授权、SSH 入站限制）见 `references/tailscale-no-root-enrollment.md`。
+
 把一个订阅地址变成可用代理的完整步骤（UA 选择、硬化、节点计数、出口 IP 验证、热重载）见 `references/proxy-subscription-to-client.md`。
 
 在这台机器上把多个自建服务收进一个 80 入口（门户页、路径前缀反代、绝对路径资源白屏、容器侧探测被代理污染）见 `nginx-service-gateway` 技能。

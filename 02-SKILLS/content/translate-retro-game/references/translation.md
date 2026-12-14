@@ -1,0 +1,88 @@
+# Translation workflow reference
+
+How to turn extracted Japanese into reviewed English with parallel agents (subagents where your harness has them; otherwise separate sessions given the same one-line dispatch). Templates live in `$SKILL/assets/`.
+
+## Contents
+- Before the first batch
+- Batch design
+- Translator dispatch
+- Validation and merge
+- Review
+- Second language on a finished repo
+- Fitting text
+- Glossary upkeep
+- Models
+
+## Before the first batch
+
+1. **Settle the policy questions** (SKILL.md §Translation defaults) with the user and write the answers at the top of `glossary.md` (template: `assets/glossary.md`).
+2. **Pilot:** translate one short slice yourself (a prologue, ~10 scripts, one bank), insert it, boot it, and let the user approve it in-game. Turn the approved lines into `docs/style-reference.md`: a voice table per character plus paired JP/EN examples, including one corrected example. Each row names the JP markers and the English devices that carry them (`じゃ/のう → "eh?", "my boy"`), not an adjective: rows like "plain, friendly" leave old-man and rough speech neutral.
+3. **Seed the glossary** from what already exists: an earlier patch's English, the game's item/skill/name tables, official localizations of the series, and the pilot. Translate name/item/skill tables as wave 0 and fit each term to its tightest field before dialogue batches.
+4. **Terms pass before wave 1:** `python -X utf8 tools/batches.py terms` lists names and term families in 2+ batches that the glossary lacks. Give each one translation in the glossary now, with the family rule ("S/M/L tiers: 1/2/3"), or parallel batches drift apart. It is advisory: kanji compounds and "all"/team forms still need a look.
+5. **Write `docs/synopsis.md` for a story game:** the plot by chapter, routes and branches, who is who, relationship changes and late reveals (a disguised character, a traitor, a twist on a name), from guides, wikis and a read of the extracted script. It is on the translator brief's read list: a translator who sees one batch can't otherwise know the friendly merchant is the villain. Guides give order and who is who; the extracted script decides the wording. Record each character's sex from descriptions (item, music, profile text), not from ボク or 兄貴: a ボク-speaking 兄貴 was a girl. Under each chapter's `## heading`, a `scripts: GLOB ..` line (globs under `script/`, story order) feeds `batches.py chapters` (§Review).
+
+## Batch design
+
+- `cp $SKILL/assets/batches.py tools/` and fill its ADAPTER section. Script files may be JSON or CSV/TSV: set `COLUMNS` to the CSV header names (files without the id and jp columns are skipped), `NEWLINE`, `WIDTH_UNIT` (`bytes` for a byte budget), `TABLES` (the .tbl files whose glyphs are encodable), `FREE` (layout codes; `"{pause:"` frees every argument), `PADS` (codes that draw a blank cell); ids repeated across files become `file:id` on their own. Then code only what config can't say: which entries need English, `width`/`lines` per box (pixels for VWF), `HONORIFICS` (the glossary ruling), `dup` groups for fragments of one sentence, `story` for chapters, `LISTS` for boxes whose line breaks separate records (a reflow joined place lists and blanked 8 records). Rows too short for a far code must fit in place: measure those in bytes. Put the JP font's symbols (★, ♥, button icons) in a table or `FREE`, or translators swap in ASCII. `--help` lists the subcommands.
+- `python -X utf8 tools/batches.py split` writes `work/tl/bNNN.tsv` and `build/terms_bNNN.txt` (only the glossary rows that batch uses), numbering on from the last bNNN. Its default size keeps a batch to one Read; bigger batches get re-read and hit the token cap.
+- Give the speaker as a name, not a portrait slot number. Context lines that carry no English yet are pure cost; already-translated neighbours are worth including.
+
+## Translator dispatch
+
+- Copy `assets/translator-brief.md` to `docs/translator-brief.md` and fill it in. The dispatch is one line: "Read docs/translator-brief.md and follow it for batches b017 b018 b019."
+- Add each new reviewer lesson to the brief's mistakes list for later batches. Merge `NEW TERM` reports into the glossary between waves.
+- **Isolation:** don't edit `tools/` while agents run (or give each its own git worktree).
+- Use the translator agent type, not general-purpose (Claude Code: `translate-retro-game:translator`; Codex: `.codex/agents/translator.toml`; opencode: `.opencode/agents/translator.md`): it starts with a fraction of the context.
+- **Fewer, longer agents:** 3–5 batches per agent, each batch one Read. Send a batch's fixes (check failures, Critical/Important findings) to the agent that translated it with SendMessage where the harness has it, not to a new agent.
+
+## Validation and merge
+
+`python -X utf8 tools/batches.py check bNNN` is the gate (ids, control codes, encoding, width, glossary and Avoid spellings, honorifics after a glossary name, printf conversions, ordinal after a variable, stub last line, Japanese left); `merge bNNN ..` re-checks and writes only passing batches; `lint` checks the whole script for release. The build stays the hard gate.
+
+**No bulk rewrites of translated prose without the user's approval** of the rule, the lines it touches and a before/after sample. A regex over free text breaks puns, words containing the term and lines that only fit because of the old wording. Lint may flag such lines; translator or fit-pass agents fix them line by line. Control codes, escapes and serialization are not prose. Lines that still overflow go to a **fit pass**: an agent given the check command, iterating until clean, reporting `LONG: id - what was dropped or still long`.
+
+## Review
+
+- **Reviewer agent** (template: `assets/reviewer-brief.md`), read-only, one pairs file per dispatch: `python -X utf8 tools/batches.py pairs b017 b018 --out work/review/b017.txt`.
+- A subagent can't write files: it returns its report as its final message. Dispatch only models the harness offers, and say which model ran.
+- **No subagents** (e.g. an Orca worker): run the review agent named in `docs/decisions.md` with `$SKILL/scripts/review_agent.py` (see `--help`) for reviewer, story or visual-QA runs. It can't start processes or write files, so put the brief, batch and terms in the prompt and write verdict files yourself from its output.
+- Fix Critical and Important per batch, as a separate step from the read-only review (no Minor cap: a reviewer that also writes its fixes files findings as Minor). Fixes across batches go in one `id<TAB>English` file: `batches.py fix FILE --dry` checks it, `fix FILE` writes it.
+- **Defer Minors to one polish pass:** collect them in `docs/polish.md` as `- [ ] id - note`; the pass ticks each `[x]` (fixed or `waived: reason`). Polish fixes go through `batches.py fix` too, each row started from the translator's output form: stored text holds the fitter's line and page breaks, which a fix would turn into hard ones. `qa_gate.py check ... --polish docs/polish.md` and the release script fail while any line is unticked.
+- **Story pass, every chapter, at the end of phase 6** (template: `assets/story-reviewer-brief.md`). Run each chapter as soon as its batches pass, before insert and emulator QA: its fixes are retranslations, and after phase 8 each re-opens width, screen-tour and graphics checks. One read-only reviewer reads a whole chapter in story order and judges what per-batch review can't see: continuity, setups and callbacks, voice drift, emotional beats.
+  1. `python -X utf8 tools/batches.py chapters` (from the synopsis; exits 1 if a JP entry is in no chapter), then `qa_gate.py init work/qa/story/manifest.tsv work/qa/story/chapters --glob "*.txt"`. Regenerate after every script edit. For branching stories, label alternative lines so reviewers don't read them as one sequence.
+  2. `qa_gate.py todo work/qa/story/manifest.tsv work/qa/story/verdicts --size 1`: one reviewer per chapter, up to 4 at a time.
+  3. `qa_gate.py verdict REPORT.md work/qa/story/verdicts/<chapter>.tsv --polish docs/polish.md` records the Assessment and files the Minors.
+  4. Fix Critical/Important, regenerate and re-run `init`; a changed chapter loses its verdict and is reviewed again. The release gate checks every `work/qa/**/manifest.tsv`.
+
+## Second language on a finished repo
+
+Cloning English into another language (Vietnamese on top of English, same engine) went smoothly except for what was copied selectively:
+- **Copy the style, not just the terms.** Copy the whole `glossary.md` (its Style rules, e.g. register per scene) and the reviewer brief, then translate the terms.
+- **Pair the new language with the old one:** `batches.py pairs ... --lang2 FIELD` lists the existing translation beside JP and the new lines, so the reviewer judges against the source and flags calques.
+- **Author paragraphs, generate lines.** Keep the translation as `{id: [paragraph, ...]}` and let a wrap tool make the fixed-width lines: glossary terms and names never split, no paragraph ends on a stub ("vũ / trụ."). The wrap tool is per-project (`tools/wrap.py`, written for this engine's boxes); edit the paragraphs, not its output.
+- Lint reads the glossary of the language it checks (`glossary_<lang>.md`); a JP term that is a substring of another ("ガンダムチーム" inside "Ｇガンダムチーム") needs every form the longer text uses in its row.
+- The engine needs the language as a parameter (`pipeline.md` §Repo layout), or each new language touches a dozen files.
+
+## Diacritic-heavy targets (Vietnamese and similar)
+
+- **One table code per precomposed letter+tone.** Check the font cell height first: stacked tone marks need a taller cell than an 8 px font has, and a clipped mark (top of the line buffer) is the classic failure of a patch nobody zoomed into. If the cell can't grow, compose base + mark at draw time (`platform-snes.md` §Engine patching).
+- **Capitals with marks only where the text uses them.** Scan the translation and glossary for capitalised word starts, add the missing glyphs on demand, and make the lint flag any character outside the table.
+- **Two glyph budgets when the engine loads glyphs on demand:** the total set (every distinct letter in script, glossary and names, against code space and ROM storage) and the per-screen set (letters in VRAM at once, including those still on screen from the previous page or a menu behind the box, against the VRAM slots). Lint both. A page can fit its slots and still corrupt the previous page's letters when slots are reused before that page is gone. With fixed one-glyph-per-code slots the two budgets are the same.
+- **Fold the space into punctuation** (`, ` `. ` `! ` `... ` as single codes) to save a code and a width entry per use; the encoder must take the longest match.
+- **Torture line for the width gate:** the tallest stack (`Ấ`, `ẳ`, `ỗ`, `Ộ`, `Ự`) on the first and last line of every window type, menus and battle text included; read a zoomed shot.
+
+## Fitting text
+
+- Leave the edge pixel free: a 216 px box with auto-wrap needed a 208 px limit.
+- If a full box waits for a key press before it scrolls, the line count is a hard limit wherever text plays without input (attract demos, auto-advancing scenes).
+- Translators get a **soft** target (~85–95 chars per box) and a dry run, `python -X utf8 tools/batches.py fit "text\nmore" --box GROUP`; `check` is the hard gate.
+- Placeholders (`@I`, `@E`, `[name]`): no suffixes glued on, singular-safe pronouns, no a/an right before them.
+
+## Glossary upkeep
+
+Merge `NEW TERM` reports between waves and put every term in a table row, so `check` enforces it instead of reviewers.
+
+## Models
+
+- Avoid the smallest models for anything that writes escapes; they mangled them.
+- With many batches, pilot a cheaper model on 3 batches and review them before committing the rest to it.
