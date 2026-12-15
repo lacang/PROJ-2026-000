@@ -82,12 +82,21 @@ metadata:
 ## 登录态失效时的优先级（爸爸 2026-12-12 立的规矩）
 
 1. **凭据库里有的密码，直接用**（`<本机凭据文件>.md`，内部读取、绝不回显、不向用户索取新密码）。密码框能填就填，别先去找用户。
-2. **优先走验证码通道**（短信/邮箱验证码）：发码后请用户念码，一次只发一家、说清是哪个平台。
-3. **上面都不行，再联系用户扫码**。扫码是最后一步，不是第一步。
+2. **用户说"账号/邮箱/Key 就在我电脑上/我邮箱里，自己读"时，真的自己去读，别再回头问他一遍**：电脑浏览器已登录的走 CDP，邮箱本地缓存（如 `~/Library/Mail`）先 grep，凭据库先翻。反复追问账号/邮箱是明确的挨骂信号——一次读不到再换通道，不要停下来问。读到也只在机器之间传递，不回显到聊天。
+3. **优先走验证码通道**（短信/邮箱验证码）：发码后请用户念码，一次只发一家、说清是哪个平台。
+4. **上面都不行，再联系用户扫码**。扫码是最后一步，不是第一步。
 
 反例（12-12 踩过）：凭据库没有腾讯云密码，却去试别的平台通用密码、找验证码、差点走重置密码流程，最后还是让用户扫码——绕了十几轮。正路是：先翻凭据库→没有验证码入口→直接找用户扫码。
 
-**设备入网授权：`tailscale up` 打印的网页 auth URL 常被挡回 `login.tailscale.com` 要另登一次**（那个会话和你已在电脑浏览器里登录的会话不同步）。别在 URL 上纠缠：在用户已登录的控制台（如 Settings → Auth keys）经 CDP 生成一次性、短期、single-use 的 auth key，用它 `up --authkey=<key>`，用完即删。适用于 Tailscale、ZeroTier 之类 CLI 设备 enrollment 的授权关口。
+**设备入网授权：`tailscale up` 打印的网页 auth URL 常被挡回 `login.tailscale.com` 要另登一次**（那个会话和你已在电脑浏览器里登录的会话不同步）。别在 URL 上纠缠，也别去邮箱翻验证码——用户说「用我邮箱/我电脑上就有，自己读」时，就是让你走已登录浏览器。在用户已登录的控制台经 CDP 生成一次性、短期、single-use 的 auth key，用它 `up --authkey=<key>`，用完即删。适用于 Tailscale、ZeroTier 之类 CLI 设备 enrollment 的授权关口。
+
+Tailscale 生成 auth key 的实测要点：
+- 正确路径是 `https://console.tailscale.com/admin/settings/keys`（`Settings → Keys`）。`/admin/settings/auth-keys` 是 404 空壳，别用记错的 URL 空跑一轮。
+- 从已登录标签页开新标签继承会话：`PUT http://127.0.0.1:9222/json/new?<url>`，连 ws（`suppress_origin=True`）读正文确认是 Keys 页（出现 `Generate auth key…`）再动手。
+- 点 `Generate auth key…` 开对话框；描述框是 React 受控输入，普通赋值不生效，用原生 setter + 事件：`Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'名字'); i.dispatchEvent(new Event('input',{bubbles:true}))`。非复用/非临时/无 tag 是默认，保持即可；expiration 默认 90 天。
+- 点确认按钮 `Generate key`（用文字匹配但排除 `auth` 字样，避免点回开框按钮）。新 key 只在正文里出现一次，形如 `tskey-auth-...`，用 `document.body.innerText.match(/tskey-auth-[A-Za-z0-9-]+/)` 提取。
+- **密钥绝不回显到聊天、不写日志**：在 Mac 上把提取结果写入本机文件（如 `python3 cdp_eval.py "<match表达式>" | tr -d '\n\r' > /tmp/ts_authkey`），后续 SSH 用 `AUTHKEY=$(cat /tmp/ts_authkey)` 变量带入命令，全程不打印明文。
+- `tailscale up --authkey='<key>' --hostname=<名字>` 要带 `timeout 60`，否则会挂住等交互登录；开头先 `pkill -f 'tailscale up'` 清残留。登完 `tailscale status` + `tailscale ip -4` 验证，再从另一节点回连确认。
 
 **绝不擅自重置密码**：用户没明确说"重置"就不碰找回/重置流程，那会改掉用户的账号凭据。
 
@@ -125,3 +134,4 @@ metadata:
 - `references/site-login-channels.md`：各家站点实测的登录通道与判死结论，动手前先看一眼。
 - `references/humanized-cdp-ops.md`：用户要「每天做但别像机器」时的随机时刻调度 + CDP 拟人鼠标轨迹，及用户明确授权代登的处理。
 - `scripts/cdp_form.py`：三击清空 + 逐字符输入 + 安全点击 + 网络抓包判死，直接复用别手写。它在技能目录、不在 `/opt/data/scripts`；`import cdp_form` 前把技能 scripts 目录加入 `sys.path` 或拷到与 `cdp.py` 同目录，否则 ModuleNotFoundError。
+- `references/cookie-export-via-cdp.md`：要给本地应用喂 `cookies.txt` 且浏览器已登录时，走 CDP `Storage.getCookies` 导出 Netscape 格式，绕开钥匙串弹框。

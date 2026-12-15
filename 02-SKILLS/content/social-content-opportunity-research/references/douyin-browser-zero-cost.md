@@ -13,6 +13,14 @@ topic: 不花 TikHub 费用，从用户自己的登录态页面读全一条抖�
 
 前提：浏览器会话里已有用户的抖音登录态。匿名会话会被强制登录拦住，那时才退回 TikHub。
 
+## 本地 feiyu CLI 通道（feed / 评论，零成本）
+
+除浏览器页面外，本地还有一条零成本 CLI 通道，用同一套登录态，不走 TikHub：
+
+- 读热评：`PYTHONPATH=<patchright所在site-packages> <本机凭据文件>/feiyu-start.sh douyin comments --vid <aweme_id>`。
+- 刷推荐流：`... douyin feed`（刷出来的是推荐页，**目标视频多半不在其中**；已拿到具体分享链接时别指望 feed 能刷到它，直接 `comments --vid` + 浏览器页面读正文）。
+- **报 `patchright` 缺失时不要 pip install 进当前 venv**：脚本配置（`feiyu.config.json`）用固定解释器 `/usr/local/bin/python3`，它不加载 venv 的 site-packages；`python3 -m pip install` 也常因 venv 无 pip 失败。正解是找已装 patchright 的用户 site-packages（实测 `<本机凭据文件>/lib/python3.*/site-packages`），用 `PYTHONPATH=<该目录>` 显式注入，先用 `PYTHONPATH=<该目录> /usr/local/bin/python3 -c "import patchright"` 验证再跑。别改全局配置，按调用注入即可。
+
 ## 步骤（顺序固定）
 
 1. **解析短链**：`new_tab('https://v.douyin.com/xxx/')` → `wait_for_load()` → `js('location.href')`。

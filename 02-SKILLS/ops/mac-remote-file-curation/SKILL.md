@@ -252,6 +252,7 @@ while s != 0 {
 - **反向隧道可能整个死掉，且只能 Mac 侧重建。** 判据：容器 `ss -tlnp | grep 2222` 和跳板机 `ss -tlnp | grep 2222` 都没有监听、也没有 `ssh.*2222`/`autossh` 进程 → 隧道已断，不是容器配置问题。此时 `ssh mac` 报 `channel 0: open failed: connect failed: Connection refused` / `stdio forwarding failed` / `Connection closed by UNKNOWN port 65535`。隧道由 Mac 发起 `ssh -R`，从服务器或跳板机侧拉不起来；别在跳板机上反复试，直接告诉用户需要在 Mac 侧重连（或等 Mac 侧守护拉起），并说明这期间所有需要 Mac 的活都做不了。
 - **手动 `while true` 循环维持的隧道重启后不会自己回来，第一天就配 launchd 开机自启。** 常见形态是 `caffeinate -i bash -c 'while true; do ssh -R 2222:localhost:22 -N tunnel@<跳板机>; sleep 3; done' </dev/null >/tmp/tunnel.log 2>&1 & disown`——网络抖动它会重连，但 Mac 一重启进程就没了，不自愈。用户默认以为隧道会开机自启；设隧道时就把 launchd plist 一起装好，别等他重启后问「为啥不自启」。通道没通之前，所有需要 Mac 的活（截图、GUI、CLI、照片、刷机）都做不了。
 - **区分两种死法：会话在但端口没转发 = key 不匹配。** 跳板机上看得到 `tunnel@` 会话、`ps` 里有 `ssh -R`，但跳板机 `ss -tlnp | grep 2222` 无监听 → 登录成功了、`-R` 转发被拒，根因常是 Mac 侧循环实际用的私钥与跳板机 `/home/tunnel/.ssh/authorized_keys` 里授权的不是同一把（注释 `hermes-mac` vs `hermes-tunnel` 这类身份不一致就是信号）。做法：先比对 Mac 侧 `~/.ssh/*.pub` 与跳板机 `authorized_keys` 的指纹/注释，再定换哪把 key 重连；先 kill 跳板机上的僵死 tunnel 会话，否则旧会话占着、新循环进不来。只有「会话和 2222 监听都没有」才是整条隧道断了（上一条）；会话在、端口不在，别按整条断了处理。
+- **第三种死法：端口被别的服务占住（tailscale SSH 抢 2222）= 隧道反复连上又秒断。** 判据：跳板机 `journalctl -u ssh --since '10 min ago' | grep tunnel` 每约 10 秒一条 `Accepted publickey for tunnel` 紧接着 `session closed`，而 `ss -tlnp | grep 2222` 的监听者是 `tailscaled`（绑在 `100.x:2222`/tailscale0，非 127.0.0.1）→ Mac 的 `-R 2222:127.0.0.1:22` 因 `ExitOnForwardFailure` 绑不上而主动退出。这不是 key 不匹配（登录是成功的）。`tailscale set --ssh=false` 改了 prefs 但**不释放已监听端口**，必须 `systemctl stop tailscaled`（或 restart）才能腾出 2222；停掉后 Mac 的 launchd 守护约 10 秒内自动重连、隧道自愈，`ssh mac` 立刻恢复。两者不能同时占 2222，恢复 tailscale 前先想清楚——恢复它又把 Mac 隧道挤断。家宽无端口映射，从服务器直连 Mac 公网 IP:22 不通，别走这条。
 - `osascript -e 'tell application "System Events" to sleep'` 会发睡眠指令，但有活跃 ssh 连接时机器可能暂时不睡，连接一断才真睡。别因为发完指令 ssh 还通就以为没生效、反复发。判据是 `pmset -g assertions` 里 `PreventSystemSleep` 归零、`pmset -g powerstate` 的 IOPMrootDomain 状态。
 - **「所有设备睡眠」实际能操作的只有 Mac 及相连屏幕/相机**：服务器不能睡（睡了 bot 没法回消息），HomePod 本就待机，开发板没有睡眠概念只能断电（别乱断）。把这个边界讲给用户，别假装全睡了。
 - 做成可复用脚本 `~/.goodnight.sh`，**默认 soft：`pmset displaysleepnow` 只睡屏幕、保持系统和 ssh 反向隧道醒着**。用户说「睡眠／晚安／把设备调到睡眠状态」通常指这个——屏幕熄、机器仍可远程调用。`deep`（退 Amphetamine、`pkill caffeinate` 清断言 + System Events sleep）只在明确要「彻底睡眠／断电式睡眠」时才用。把 deep 当默认会掐断 caffeinate 包着的反向隧道、把正在跑的导入/刷机半路打断，用户会炸。参数化 `~/.goodnight.sh soft|deep|status`，默认 soft，每步写 `~/Library/Logs/goodnight.log`。
@@ -269,6 +270,27 @@ terminal("ssh mac 'echo %s | base64 -D > ~/.remote.py && chmod +x ~/.remote.py' 
 
 shell 引号坑（都曾浪费轮次）：`echo "==="` 经 ssh 到 zsh 会把 `===` 当命令报 `== not found`；execute_code 里 Python 双引号包 ssh 命令、命令里又有双引号会 SyntaxError（外层用单引号或三引号）；heredoc `<<'PY'` 经 ssh 会丢引号导致脚本语法错。复杂脚本一律走 base64 管道。探测加 `-o ConnectTimeout=8`，通道不稳时重试 3～4 次、间隔 2～3 秒。
 
+**base64 塞进 ssh 命令参数有长度上限，大文件必须走 stdin 管道**：把 12 MB 的 kit 包 base64 成 ~16 MB 当 `ssh mac 'echo <b64> | base64 -D > file'` 的参数，会被截断导致写出空文件（而且脚本里 `rm -rf` 照样执行、tar 没解开，目标目录被删空）。超过几十 KB 的文件一律用 `cat 本地文件 | ssh mac 'cat > 远端路径'`，数据走 stdin 不走命令行参数，不受长度限制；传完再用一条短脚本做解压/校验。小脚本（几 KB）才用 base64 参数那套。
+
+## 给 Mac 上插的 SD 卡做可启动系统卡（如 ZERO-01 Cardputer Zero）
+
+**两阶段，顺序不能反**：① 把官方系统镜像整卡 raw 烧录（会清空整卡）→ ② 把 kit/配置拷进烧完出现的 bootfs 分区（`zero01-kit/`）。
+
+- **只把 kit 拷到空白 FAT32 卡 = 不可启动**：卡挂载正常、文件校验全过，设备照样开不了机——那只是个装着工具的 U 盘，没有系统。写卡前先读设备自带的 START-HERE 之类说明，确认有没有「先用官方 Imager 烧录镜像」这一步，绝不跳。镜像源、MBR 分区判读、解压与 dd 的完整配方见 `references/sd-card-bootable-flash.md`。
+- **通道与认卡**：`ssh mac` 不通多半是 tailscale 抢 2222，按「第三种死法」`systemctl stop tailscaled` 让 Mac 隧道自愈；设备要靠 tailnet 连回则写完后 `systemctl start tailscaled`，两者不能同时占 2222。`diskutil info /dev/diskNs1` 认外置可移动 FAT32 卡（看 `Removable Media`/`File System Personality`/`Mount Point`），内置 disk0/disk1 绝不碰。dd 前重新确认盘号，重插会变。
+- **镜像完整性**：传之前容器侧 `xz -t`、用 `xz -l` 看解压后大小、记 sha256；Mac 端解完核对最终字节数一致再交给用户 dd。
+- **sudo 交还用户**：raw 设备写入必须 root；工具安全层禁止把密码管道给 `sudo -S`，不要绕——给用户一条命令让他在 Mac 终端自己输（或做成双击 `.command`）。用 raw 设备 `rdiskN` + `bs=4m` 比 `diskN` 快数倍；`unmountDisk` 在前、`eject` 在后。
+- **拷包/校验（同旧流程）**：传包走 `scp` 后台；服务器侧 `sha256sum -c 相对路径.sha256` 必须在记录的路径根目录下执行（文件里记的是 `dist/xxx` 这种相对路径）。Mac 端脚本走 base64 管道（`echo <b64> | base64 -D | bash`），别用 heredoc+`bash -s`（stdin 冲突）。FAT32 丢可执行位，装时一律 `bash xxx.sh`。解包后 `shasum -a 256 -c MANIFEST.sha256`，FAIL 必须为 0；MANIFEST 被打包脚本排除在包外时单独传。
+- **WiFi/SSH 走 cloud-init，不是 kit 的 wifi.conf**：官方 Trixie 镜像靠 bootfs 根的 `network-config`（netplan v2 的 wlan0/SSID/密码）与 `user-data`（hostname、ssh_authorized_keys 公钥、启用 ssh）预配，且仅首次启动生效——务必在交付开机前写完；bootfs 约 500 MB，完整 kit 736 MB 塞不下，裁掉 `kit/optional/` 并同步删 MANIFEST 对应行。配方见 `references/sd-card-bootable-flash.md`。
+- **cloud-init 仅首次启动生效 = 开机后改 bootfs 配置不会重跑**：设备已经初始化过一次再改 `network-config`/`user-data`，下次开机不重新应用；要改 WiFi/SSH 预配必须**重烧镜像**让它全新初始化，别指望覆盖几个文件就生效。
+- **launcher(APPLaunch) 自带 nmcli/NetworkManager 管 WiFi，会和 netplan 的 wlan0 抢同一块网卡**：现象是开机 netplan 连上拿到 IP、主机名也能 mDNS 解析，随后 launcher 启动把它踢下线，之后 ping/22 全断、ARP incomplete，表现为"连上又掉、密码输对也连不上"。根治是在 `network-config` 顶部加 `renderer: NetworkManager`，让 netplan 把 wlan0 交给 NetworkManager 统一管，两边不再各起一套。用户说"密码是对的连不上"时别再让他换密码，先怀疑这个冲突。
+- **设备在 launcher 的 WiFi 界面输的密码会写回 bootfs 的 `network-config`**：曾把真密码覆盖成假串（`mmmmmmmm`）。重做卡前 `cat /Volumes/bootfs/network-config` 看一眼实际密码，别以为上次写对了就还在。回显时打码。
+- **收尾**：烧录后重新拷 kit 进 bootfs 并重验 MANIFEST；wifi.conf/key 回显打码（`sed 's/PASSWORD=.*/PASSWORD=***/'`）；`diskutil eject diskN` 后明确告诉用户可以拔卡开机。SOP 在 `/opt/data/zero-01/WRITE-CARD-SOP.md`，封包在 `dist/zero01-card-package-*.tar.gz`，开机后验收（装 tailscale/authkey、装 arm64 应用）见 SOP 后半段。
+- **WiFi 进不去时的应急通道（adb/串口）不一定通，别当救命稻草**：Mac 默认没 brew、没 adb；adb 可从 `https://dl.google.com/android/repository/platform-tools-latest-darwin.zip` 下载解压到 `~/platform-tools/` 直接用（无需安装器）。但 Cardputer Zero 要用 USB 直连必须把机身 `USB-SW` 拨到 Slave 侧且用数据线，否则 `adb devices` 为空、`system_profiler SPUSBDataType` 里看不到设备（只看到读卡器/蓝牙）。设备没进系统或开关不对时这条路不通，最终还是得靠重烧卡；别在这上面反复折腾用户拨开关。
+- **别把 launcher 待机界面误判成"没进系统"**：APPLaunch 是跑在 Debian 里的一个 `.deb`+systemd 应用，不是独立固件。屏幕显示时间+电量、其余空白的蓝屏待机界面，恰恰说明 Debian 已启动、只是 WiFi 没连上；那个 SETTING 菜单（Launcher/Boot/Screen/WiFi/Speaker/Camera/Info）也是这个应用里的页。误判成"没进 Debian"会把排查方向带偏。
+- **adb 本身卡在设备端开关+授权死锁**：Cardputer Zero 的 adb gate 是设备上的 Settings → Developer → ADB 开关（默认关），首次还要 `sudo cardputer-adb authorize "<host 的 adbkey.pub>"` 授权 host key；而授权要有 root shell（SSH 或本地终端）——设备没连 WiFi、开关没开时三者都不可得。`adb devices` 必为空不是线的问题，别指望它当没网时的救命入口。
+- **扫全网段找设备 22 端口先排除 Mac 自己**：`for ip in 192.168.31.*` 并发扫 22，唯一 OPEN 的很可能是爸爸的 Mac（实测 192.168.31.103，MAC `ac:bc:32:*` = Apple，主机名 sunxuanbodembp）。先用 `arp -a | grep <ip>` 看 MAC/主机名认出是不是 Mac，别把 Mac 自己当 ZERO-01 去试 SSH 密钥、白忙一轮。
+
 ## 收尾
 
 给结论不给过程：磁盘从多少到多少、各目录清了多少、归档多少 G 且已上传、还剩哪一件必须用户动手。用户反感表格堆砌和过程叙述，一两屏内说清。
@@ -276,6 +298,7 @@ shell 引号坑（都曾浪费轮次）：`echo "==="` 经 ssh 到 zsh 会把 `=
 ## 用户偏好
 
 - 「你自己跑呗，别麻烦我」——能自动做的全部自动做；只有 sudo 一步无法替代，做成双击文件而不是让他粘命令。
+- 长后台活（下载/解压/传大镜像）一启动就立刻回一行：在做什么、预计多久、他要做哪一件事，之后每条只给一行进度到完成。他短时间收不到消息就发「？」催，那是催一句回话，立刻简短回一句状态，别展开过程。
 - 不要为了整齐而删用户不认识的东西；不确定就归档，不删。
 - 别把“已归档”说成“已释放空间”，两者差一个 iCloud 上传周期。
 - 这台机器是**执行端不是服务器**：用户把它当“服务器的实体延伸”，插电挂着、屏幕灯全关、只为随时被调用。不要在上面装常驻服务、定时任务、监控代理——除非他点名要。它的价值是“能碰硬件、能跑 GUI、能落地文件”，不是“再起一套服务”。

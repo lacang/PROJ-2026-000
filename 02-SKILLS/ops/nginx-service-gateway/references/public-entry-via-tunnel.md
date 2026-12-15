@@ -60,6 +60,7 @@ curl -s -u "$USER:$PW" "https://<地址>/api/status"                            
 
 ## 坑
 
+- **从日志正则抓地址时，第一个 `https://` 命中常是隧道商自己的管理页，不是你的隧道。** 例：localhost.run 日志里先出现 `https://admin.localhost.run`（固定管理页，返回英文 HTML、`/api/config` 不是 JSON），真正的临时地址是 `https://<随机>.app.lhr.life`。用足够具体的 provider 模式抓（`https://[a-z0-9]+\.app\.lhr\.life`），抓到后必须打一个已知业务端点验证（如 `/api/config` 返回含预期版本号的 JSON），别只看 HTTP 200 就当成功——管理页也回 200。
 - **Quick Tunnel 域名是随机子域，隧道服务重建会换地址。** 交付时明说这不是固定地址；要固定就得用 Cloudflare named tunnel + 自定义域名，或去控制台放行那个端口。systemd `enabled + active` 只保证服务在跑，不保证域名不变——每次交付都要从日志现取当次地址。
 - **Basic Auth 必须留在 nginx 那一层**，隧道只是把字节转发到本地端口。把认证挪到隧道前面容易做成「任何人拿到地址就能用」。
 - **带真凭据的上游保持绑回环**。隧道终止在本地 nginx、密钥留在服务端，前端拿不到；不要为了让隧道直连就把上游改成 `0.0.0.0`。
