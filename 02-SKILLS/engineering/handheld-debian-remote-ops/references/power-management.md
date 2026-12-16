@@ -9,6 +9,7 @@
 - 电池状态源：`/sys/class/power_supply/bq27220-0/status`（Charging / Discharging / Full）。
 
 ## 充电时不锁屏、不休眠（两处都改，都可回滚）
+**动手前先查设备是否已有现成服务**（`systemctl --user list-units | grep -iE 'charge|awake|wake'`）——设备可能已经自带 `cz-charge-awake.service` + `~/.local/bin/cz-charge-awake.sh` 在跑，逻辑就是充电 idle-delay=0、拔电 300、每 10s 轮询，已满足需求就别再写、别覆盖。验证这类服务活着的手法：手动 `gsettings set org.gnome.desktop.session idle-delay 0`，若约 10s 后被自动改回 300，说明监控循环在跑；测完让它自己恢复，别留下手动值。
 改前先备份：`mkdir -p ~/power-backup-*`，把 py、default 配置、`gsettings get` 的原值各存一份。
 
 1. **电源服务充电时跳过 idle**：在主循环 `elif now - dark_since >= cfg.idle_delay:` 之后、`idle.enter()` 之前加充电判断：

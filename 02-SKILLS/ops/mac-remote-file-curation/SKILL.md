@@ -111,6 +111,8 @@ chmod 755 ~/清理大文件.command
 
 不要通过 ssh 跑 `osascript -e 'do shell script ... with administrator privileges'` 去替他点授权框——远程会话拿不到 GUI 授权上下文，返回的是“用户名或密码不正确”，浪费一轮。也不要索取开机密码。
 
+**sudo 时间戳按 TTY 隔离，别用新连接验证解锁是否成功**：在一个 expect/pty 会话里喂密码解开 sudo，只对那一个伪终端有效；另开 `ssh mac 'sudo -n ...'` 是不同 TTY，照样要密码。别据此判定“密码喂错了/没解锁”——是否解锁要在同一个会话里直接跑目标命令验证。root 操作优先做成双击 `.command` 交还用户，或把整条命令链放进同一个交互会话跑完，别“这条会话解锁、那条会话执行”。
+
 ## 归档到 iCloud 云盘
 
 iCloud Drive 的本地路径：`~/Library/Mobile Documents/com~apple~CloudDocs/`。先探配额与可写：
@@ -233,9 +235,13 @@ while s != 0 {
 
 ## 装原生桌面 App：先查硬件与系统支持矩阵
 
-用户要在自己 Mac 上装原生桌面 App（如 Hermes 桌面端）时，先看芯片和系统版本：这台 Mac 是 **Intel x86_64 + macOS 12.7.6**，官方 Hermes 桌面端只支持 Apple Silicon + macOS 13+。源码安装在 Node 验证那步也会卡死（`dyld: Symbol not found: __ZNSt3__122__libcpp_verbose_abortEPKcz`，符号来自 macOS 13 才有的 libc++）。两条路都不通，别重复尝试，失败后清掉半装目录和临时 git 代理配置。
+用户要在自己 Mac 上装原生桌面 App（如 Hermes 桌面端）时，先看芯片和系统版本：这台 Mac 是 **Intel x86_64 + macOS 12.7.6**（2026-12-16 复核：Python 3.9、无 brew），官方 Hermes 桌面端只支持 Apple Silicon + macOS 13+。源码安装在 Node 验证那步也会卡死（`dyld: Symbol not found: __ZNSt3__122__libcpp_verbose_abortEPKcz`，符号来自 macOS 13 才有的 libc++）。两条路都不通，别重复尝试，失败后清掉半装目录和临时 git 代理配置。
+- **源码编译前先在源码里查最低版本门槛，别闷头编译。** `grep -rinE 'macOS 1[34]|platform: .macOS|deploymentTarget' <repo>/Package.swift <repo>/README.md` 看最低 macOS，`grep -i requires-python pyproject.toml` 看 Python 版本。门槛高于本机系统/运行时就是死结，几分钟编译也白搭——直接如实报"这台装不了"，别在装不成的路上耗。实测 Freefall 的 Swift app 写死 `.macOS(.v14)` + 要 Python 3.11+，这台 macOS 12.7.6 / Python 3.9 铁定装不上 GUI。
+- **GUI 装不上不等于整个项目用不了：找有没有不依赖 GUI 的 CLI/headless 模式。** 很多项目的 brain/核心逻辑是 Python 或命令行，能绕开 GUI app 的 macOS 版本门槛，也不吃屏幕录制/辅助功能权限；先查 README 的 demo / dry-run / CLI 用法。本机缺新版 Python 时用 `uv venv --python 3.11` 现建环境（无需 brew），再 `uv pip install -e .`。这条只是"值得试的路"，是否真跑通要按证据纪律实测后再报，别把尝试说成成功。
 
 要桌面界面就用网页工作台 `http://<服务器IP>/hermes/`（浏览器打开输密码；界面在本地，记忆、技能、会话都来自服务器）。除非用户换了 Apple Silicon 机器或升级到 macOS 13+，不要重新尝试原生安装。
+
+**CLI 装 `.pkg` 报 `Operation not permitted` = installer 沙箱读不到 `~/Downloads`，不是包坏了**：`sudo installer -pkg ~/Downloads/Foo.pkg -target /` 会失败，`pkgutil --check-signature` 却显示签名正常。先 `mv ~/Downloads/Foo.pkg /Users/Shared/Foo.pkg` 再装就成功。大安装器（如 Sonoma InstallAssistant 约 8G）一律先移到 `/Users/Shared` 再 `installer -pkg`，别在那里死磕包完整性。
 
 ## 取浏览器登录态（cookie）
 
@@ -252,7 +258,9 @@ while s != 0 {
 - **反向隧道可能整个死掉，且只能 Mac 侧重建。** 判据：容器 `ss -tlnp | grep 2222` 和跳板机 `ss -tlnp | grep 2222` 都没有监听、也没有 `ssh.*2222`/`autossh` 进程 → 隧道已断，不是容器配置问题。此时 `ssh mac` 报 `channel 0: open failed: connect failed: Connection refused` / `stdio forwarding failed` / `Connection closed by UNKNOWN port 65535`。隧道由 Mac 发起 `ssh -R`，从服务器或跳板机侧拉不起来；别在跳板机上反复试，直接告诉用户需要在 Mac 侧重连（或等 Mac 侧守护拉起），并说明这期间所有需要 Mac 的活都做不了。
 - **手动 `while true` 循环维持的隧道重启后不会自己回来，第一天就配 launchd 开机自启。** 常见形态是 `caffeinate -i bash -c 'while true; do ssh -R 2222:localhost:22 -N tunnel@<跳板机>; sleep 3; done' </dev/null >/tmp/tunnel.log 2>&1 & disown`——网络抖动它会重连，但 Mac 一重启进程就没了，不自愈。用户默认以为隧道会开机自启；设隧道时就把 launchd plist 一起装好，别等他重启后问「为啥不自启」。通道没通之前，所有需要 Mac 的活（截图、GUI、CLI、照片、刷机）都做不了。
 - **区分两种死法：会话在但端口没转发 = key 不匹配。** 跳板机上看得到 `tunnel@` 会话、`ps` 里有 `ssh -R`，但跳板机 `ss -tlnp | grep 2222` 无监听 → 登录成功了、`-R` 转发被拒，根因常是 Mac 侧循环实际用的私钥与跳板机 `/home/tunnel/.ssh/authorized_keys` 里授权的不是同一把（注释 `hermes-mac` vs `hermes-tunnel` 这类身份不一致就是信号）。做法：先比对 Mac 侧 `~/.ssh/*.pub` 与跳板机 `authorized_keys` 的指纹/注释，再定换哪把 key 重连；先 kill 跳板机上的僵死 tunnel 会话，否则旧会话占着、新循环进不来。只有「会话和 2222 监听都没有」才是整条隧道断了（上一条）；会话在、端口不在，别按整条断了处理。
-- **第三种死法：端口被别的服务占住（tailscale SSH 抢 2222）= 隧道反复连上又秒断。** 判据：跳板机 `journalctl -u ssh --since '10 min ago' | grep tunnel` 每约 10 秒一条 `Accepted publickey for tunnel` 紧接着 `session closed`，而 `ss -tlnp | grep 2222` 的监听者是 `tailscaled`（绑在 `100.x:2222`/tailscale0，非 127.0.0.1）→ Mac 的 `-R 2222:127.0.0.1:22` 因 `ExitOnForwardFailure` 绑不上而主动退出。这不是 key 不匹配（登录是成功的）。`tailscale set --ssh=false` 改了 prefs 但**不释放已监听端口**，必须 `systemctl stop tailscaled`（或 restart）才能腾出 2222；停掉后 Mac 的 launchd 守护约 10 秒内自动重连、隧道自愈，`ssh mac` 立刻恢复。两者不能同时占 2222，恢复 tailscale 前先想清楚——恢复它又把 Mac 隧道挤断。家宽无端口映射，从服务器直连 Mac 公网 IP:22 不通，别走这条。
+- **第三种死法：端口被别的服务占住（tailscale SSH 抢 2222）= 隧道反复连上又秒断。** 判据：跳板机 `journalctl -u ssh --since '10 min ago' | grep tunnel` 每约 10 秒一条 `Accepted publickey for tunnel` 紧接着 `session closed`，而 `ss -tlnp | grep 2222` 的监听者是 `tailscaled`（绑在 `100.x:2222`/tailscale0，非 127.0.0.1）→ Mac 的 `-R 2222:127.0.0.1:22` 因 `ExitOnForwardFailure` 绑不上而主动退出。这不是 key 不匹配（登录是成功的）。`tailscale set --ssh=false` 改了 prefs 但**不释放已监听端口**，必须 `systemctl stop tailscaled`（或 restart）才能腾出 2222；停掉后 Mac 的 launchd 守护约 10 秒内自动重连、隧道自愈，`ssh mac` 立刻恢复。两者不能同时占 2222，恢复 tailscale 前先想清楚——恢复它又把 Mac 隧道挤断。家宽无端口映射，从服务器直连 Mac 公网 IP:22 不通，别走这条。若停掉 tailscaled 仍反复秒断，根因多半是 GatewayPorts（见下一条），别再在 tailscaled 上耗。
+- **第四种死法：`GatewayPorts yes` 让远程转发抢绑 `0.0.0.0:2222` = 隧道反复连上又秒断，stop tailscaled 治标不治本。** 判据同样是每约 10 秒 `Accepted publickey` 紧接 `session closed`，但 `sshd -T | grep -i gatewayports` 显示 `gatewayports yes` → 远程转发绑到所有地址而非只绑 loopback，撞上已占 2222 的服务。根治：把跳板机 `/etc/ssh/sshd_config.d/NN-gatewayports.conf` 改成 `GatewayPorts no`（只绑 127.0.0.1），`systemctl restart sshd` 后轮询 `127.0.0.1:2222` 起监听即恢复，`ssh mac` 随即通。
+  - **坑：`GatewayPorts` 的真身在 `sshd_config.d/*.conf` drop-in，主 `/etc/ssh/sshd_config` 里往往只有注释掉的 `#GatewayPorts`。** 只 sed 主文件会改到注释行、看着改了其实没生效。改前 `grep -rin gatewayports /etc/ssh/` 找真身，`sshd -T | grep -i gatewayports` 验生效值，备份 drop-in 再改。设成 `no` 后隧道只绑 loopback，就不怕 tailscaled 占 tailnet 2222，两条死法可一并避开。
 - `osascript -e 'tell application "System Events" to sleep'` 会发睡眠指令，但有活跃 ssh 连接时机器可能暂时不睡，连接一断才真睡。别因为发完指令 ssh 还通就以为没生效、反复发。判据是 `pmset -g assertions` 里 `PreventSystemSleep` 归零、`pmset -g powerstate` 的 IOPMrootDomain 状态。
 - **「所有设备睡眠」实际能操作的只有 Mac 及相连屏幕/相机**：服务器不能睡（睡了 bot 没法回消息），HomePod 本就待机，开发板没有睡眠概念只能断电（别乱断）。把这个边界讲给用户，别假装全睡了。
 - 做成可复用脚本 `~/.goodnight.sh`，**默认 soft：`pmset displaysleepnow` 只睡屏幕、保持系统和 ssh 反向隧道醒着**。用户说「睡眠／晚安／把设备调到睡眠状态」通常指这个——屏幕熄、机器仍可远程调用。`deep`（退 Amphetamine、`pkill caffeinate` 清断言 + System Events sleep）只在明确要「彻底睡眠／断电式睡眠」时才用。把 deep 当默认会掐断 caffeinate 包着的反向隧道、把正在跑的导入/刷机半路打断，用户会炸。参数化 `~/.goodnight.sh soft|deep|status`，默认 soft，每步写 `~/Library/Logs/goodnight.log`。
@@ -295,10 +303,17 @@ shell 引号坑（都曾浪费轮次）：`echo "==="` 经 ssh 到 zsh 会把 `=
 
 给结论不给过程：磁盘从多少到多少、各目录清了多少、归档多少 G 且已上传、还剩哪一件必须用户动手。用户反感表格堆砌和过程叙述，一两屏内说清。
 
+## 盘点已装软件出表格（“把所有软件拉个表，不用的删了”）
+
+- 枚举四处：`/Applications`、`/Applications/Utilities`、`~/Applications` 用 `ls -1 | sed 's/\.app$//'`；Homebrew 用 `brew list --formula` / `brew list --cask`。这台 Mac 没 brew，直接记 NO_BREW，别为了盘点去装。
+- 表格分四档：**保留**（工作刚需）/ **暂留**（系统升级或临时任务要用，完事再删）/ **建议删**（与现有重复、非刚需）/ **待定**（用途拿不准的逐个问）。落盘到 workspace 的 03_Research，回复只给结论不给逐条理由。
+- **即使原话是“不用的就删了”，也先出表、逐档让他确认，不要自己判定“不用”就动手删**——“不用”是主观判断，删了不可逆（即便在废纸篓）。用户偏好是“列全再问”，把决定权留给他，他点哪档删哪档。
+- 删除＝移到废纸篓、可恢复；系统自带（Safari/Numbers/Pages）与升级依赖（OpenCore-Patcher、Install macOS）列保留或暂留，不动。
+
 ## 用户偏好
 
 - 「你自己跑呗，别麻烦我」——能自动做的全部自动做；只有 sudo 一步无法替代，做成双击文件而不是让他粘命令。
-- 长后台活（下载/解压/传大镜像）一启动就立刻回一行：在做什么、预计多久、他要做哪一件事，之后每条只给一行进度到完成。他短时间收不到消息就发「？」催，那是催一句回话，立刻简短回一句状态，别展开过程。
+- 长后台活（下载/解压/传大镜像）一启动就立刻回一行：在做什么、预计多久、他要做哪一件事，之后每条只给一行进度到完成。他短时间收不到消息就发「？」或"报进度"催，那是催一句回话，立刻简短回一句当前状态（卡在哪、下一步、预计多久），别展开过程、别倾倒已查到的全部细节。
 - 不要为了整齐而删用户不认识的东西；不确定就归档，不删。
 - 别把“已归档”说成“已释放空间”，两者差一个 iCloud 上传周期。
 - 这台机器是**执行端不是服务器**：用户把它当“服务器的实体延伸”，插电挂着、屏幕灯全关、只为随时被调用。不要在上面装常驻服务、定时任务、监控代理——除非他点名要。它的价值是“能碰硬件、能跑 GUI、能落地文件”，不是“再起一套服务”。

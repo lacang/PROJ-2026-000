@@ -46,6 +46,8 @@ TikHub    GET https://api.tikhub.io/api/v1/tikhub/user/get_user_daily_usage
           同理，但**会计费**，别拿它做健康检查
 ```
 
+DeepSeek 的 `is_available=false` 就是账户欠费停机、API 已经不可用；配合负的 `total_balance` 要直接报「欠费需充值」，别只念一个负数字。`balance_infos[0]` 里 `granted_balance` 是赠送金、`topped_up_balance` 是充值金，欠费一般体现在后者。
+
 TikHub 的路径前缀是 `/api/v1/tikhub/user/`。`/api/v1/user/info`、`/user/me`、`/user/balance` 全部 404——猜路径会在 404 里绕圈，直接查 `https://api.tikhub.io/openapi.json` 里的 `TikHub-User-API` 段。
 
 ## 控制台路线：借用户已登录的浏览器读数
@@ -58,11 +60,15 @@ TikHub 的路径前缀是 `/api/v1/tikhub/user/`。`/api/v1/user/info`、`/user/
 
 腾讯云登录后（实测端点）：`https://console.cloud.tencent.com/expense/overview` 正文里有「可用余额 ¥x元」；`https://console.cloud.tencent.com/expense/bill/detail`（费用中心→账单查看→明细账单）正文里有「总费用 X元 = 现金支付 + 分成金 + 赠送金 + 代金券支付」和「最近没有产生费用 / 近6个月消费走势」，用来判断本月有没有出账扣款。`expense/transaction`（收支明细）是废 URL，显示「当前页面无法访问」，别用。腾讯云是会话型登录，重启浏览器后常被踢回登录页要用户重扫；重扫后用 `cdp.pages()` 找 `console.cloud.tencent.com` 且 URL 不含 `login` 的标签再读，别读那个残留的 `cloud.tencent.com/login?s_url=...` 标签。
 
+**CDP 建不起来时的离线兜底：离线 cookie 文件。** 若目标 Mac 没有带调试端口的 Chromium（例如只装了 Safari）、CDP 通道根本起不来，可试 `<本机凭据文件>.txt`（Netscape 格式）：`curl -s --max-time 20 -A "<桌面浏览器UA>" -b <本机凭据文件>.txt <console-url>`；覆盖域名、重新导出步骤见 `/opt/data/scripts/WEB_LOGIN_STATE.md`。**用前先看 mtime**：cookie 会过期，过期时 curl 拿到的是 `Redirecting to /signin/login` 或 `Found. Redirecting to .../login`，此时报「需重新登录」、不要继续从正文里找余额。这条只在 cookie 新鲜时有效，是兜底不是常规路线。
+
 **报告前先确认登录态**：URL 还在登录域、或正文是「扫码登录/请输入验证码」，说明根本没进去，此时报的任何数字都是错的。
 
 **读数报错先查登录态，再怀疑选择器/正则**：余额读取返回「读不到/找不到余额」时，第一步先 `cdp.pages()` 列出目标站标签的 title/URL——若全停在 `/login` 或标题是「登录 - XXX」，就是登录态掉了，让用户扫码，不要先去改正则或怀疑页面改版。改选择器是后面的事，先看标签状态这一步最省时间、最 decisive。
 
 **`_read_text` 报「没有该站标签页」不等于真没标签**：重启浏览器后站点被踢回登录域，URL 关键词失配就会这么报。这时用 `cdp.new_tab` 显式打开目标页读一次，若落在登录页就是登录态掉了（按 `remote-browser-cdp-ops` 让用户重登一次），别当成「标签不存在」反复重试。
+
+**建隧道前先确认目标机真有带调试端口的浏览器在跑。** 隧道只是转发：端口那头没有 listener 时 `ssh -L` 照样建起来，但每次连接都超时，很容易误判成网络抖动、反复重建白耗一串调用。先在目标机上确认浏览器带 `--remote-debugging-port=9222` 在运行，再谈隧道；确实没有就直接报控制台路线不通，别在隧道上耗。
 
 **CDP 隧道会断，读之前先探活**：脚本连容器 `127.0.0.1:9223`，它转发到 Mac Edge 的 `9222`。`curl -s http://127.0.0.1:9223/json/version` 有 `Browser` 字段才通。探活只认真正的 CDP 请求（这个 curl 或 `cdp.pages()` 有返回），**别拿 `ss -ltn | grep 9223` 判死**——hermes 用户可能看不到已建立的转发 socket，`ss` 报 DOWN 而 CDP 实际可用，照着 ss 反复重建隧道只会白折腾、还把好隧道杀了。断了用 `ssh -o ExitOnForwardFailure=yes -N -L 9223:127.0.0.1:9222 mac` 重建——**必须丢进后台常驻任务**，`ssh -f -N -L ...` 在当前 ssh 配置下会挂住不返回，别在前台等它。Mac 侧 Edge 要以 `--remote-debugging-port=9222` 启动。`browser_exec` 工具是独立 harness 会话（about:blank），不是用户 Mac 的 Edge——操作真实浏览器、读登录态必须走 CDP 9223，别拿 browser_exec 去判断。
 

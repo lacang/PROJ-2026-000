@@ -18,6 +18,13 @@ metadata:
 ## 连接拓扑（实测）
 - 容器/本机 `ssh admin@192.168.31.235` 会超时连不上；掌机在局域网，Mac 能连。
 - 正确路径：`ssh mac 'ssh -i ~/.ssh/cardputer_zero_ed25519 admin@192.168.31.235 "<cmd>"'`，密钥只在 Mac 上。
+- **连接失败先判路径活着没，别只当认证错**：容器→Mac 走跳板 `127.0.0.1:2222` 反向隧道，隧道会断（`ss -ltnp | grep 2222` 无监听、容器 `ssh mac` 报 `channel 0: open failed` / `stdio forwarding failed` 就是隧道掉了，不是密码问题）。隧道断了设备侧一切探测都做不了。
+- **新刷系统/Tailscale 设备：认证没建好时立刻止损，别轮试用户名和 key**：`tailscale status` 看到设备在线、`Permission denied (publickey,password)` 且 banner 提示 `valid user has been set up`，说明是首次开机、用户映射和公钥都没注入，不是找对用户名就能连。`tailscale ssh` 强制严格校验 host key、`-o` 参数不收，容器侧无 sshpass/paramiko 时别在这上面耗。直接告诉用户：设备本机登录一次或接回 USB，先把 Hermes 公钥注入 `authorized_keys` 再谈远程设置。换网段/重刷后旧 key（如 `cardputer_zero_ed25519`）大概率已失效，别默认它还管用。
+- **认证坏掉后用户改提「换个远控工具吧，远程太费劲」（PiuLink/ToDesk/anydesk 之类）：先点破换工具治不了本，别真去下载安装验证**：换工具只换了控制通道，任何远控的被控端都得先能在目标机上成功登录一次才能装；认证进不去时没有一个远控工具能绕过这一步。明确回「卡的是认证不是通道，先把登录凭据解决」，再判断是否值得深挖那个工具本身。工具线索可以先 web_search + 仓库核实并落台账，但结论要落到它解不解决眼前这个故障。
+- **容器要连只有密码、没有密钥的另一台主机（如登服务器查 `tailscale status` 找掌机 tailnet IP），且没装 sshpass/paramiko 时，用 SSH_ASKPASS 喂密码，不要交互等输入**：先把密码文件写成 600 的 helper 脚本 `#!/bin/sh` + `cat <密码文件>`，再 `env SSH_ASKPASS=<helper> SSH_ASKPASS_REQUIRE=force DISPLAY=:0 setsid ssh -o StrictHostKeyChecking=no <user>@<host> '<cmd>' < /dev/null`。`setsid` + `< /dev/null` 让它不占 TTY、不挂起，`SSH_ASKPASS_REQUIRE=force` 强制走 askpass，`DISPLAY` 只是满足触发条件（无需真桌面）。这和上面「设备认证没建好别耗」不冲突：那条说的是连**设备**，本条是连**服务器**读信息。
+- 设备可能同时挂在局域网和 Tailscale（`tailscale status` 里 `cardputer-zero`）两套地址；局域网断时用 tailnet IP 是备选，但同样要先确认认证已就绪。
+- **tailnet IP + 跳板 `-W` 转发是 Mac 反向隧道断掉后的可靠主路径**：只要有一台能到 tailnet 的跳板机，用 `ssh -i <本机私钥> -o ProxyCommand="ssh <跳板机> -W %h:%p" <用户>@<tailnet-ip>` 直连设备，不依赖 Mac 反向隧道（隧道断时容器 `ssh mac` 报 `channel 0: open failed`）。先 `tailscale status` 确认设备在线和 tailnet IP 再走这条。
+- **登录被拒先查自己公钥在不在设备里，别轮试用户名/key**：`authorized_keys` 可并列多把公钥，加自己那行不会顶掉 Codex 或别人已有的 key，双方能同时访问。确认自己公钥不在设备里时，让当前有设备访问权的一方（用户本人/手机 Codex）把自己的 `ssh-ed25519 ...` **追加**进设备 `~/.ssh/authorized_keys`（追加不覆盖，对方的 key 留着别删），到位后立刻重试登录，别继续猜认证方式。
 - scp 同理：先 scp 到 Mac，再从 Mac 发：`ssh mac 'scp -i ~/.ssh/cardputer_zero_ed25519 <file> admin@192.168.31.235:/home/admin/'`。
 - **大文件绝不进掌机 `/tmp`**：它是独立 tmpfs，只有约 177M，塞满后 rsync 续传和 tar 解压都报 `No space left on device`，而根分区 `df -h /` 还有 21G。一律放 `/home/admin/`，装完再删。
 
@@ -29,6 +36,8 @@ metadata:
 ## 传文件必校验（实测踩坑）
 - scp 大文件走 WiFi 会**静默断流**：183M 的包只收到约 176M，scp 进程已退出、无报错，文件却是残缺的。别信退出码。
 - 传完必须比对两端字节数 + MD5：Mac 用 `md5 -q <file>`，掌机用 `md5sum <file>`，此外 `stat -f%z`（Mac）与 `stat -c%s`（Linux）比字节数。对不上就重传，别拿残缺包去装。
+- **ProxyCommand 含空格必须整体加引号，否则 scp 静默失败**：把 `-o ProxyCommand=ssh ... -W %h:%p ...` 存进变量再以 `-o $JUMP` 展开，会被 shell 按空格拆成多个参数、scp 直接失败。用 bash 数组 `SSHOPT=(-i "$KEY" -o "$PC" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null)`，其中 `$PC` 是完整 `ProxyCommand=...` 字符串、以单个 `-o "$PC"` 传入，再 `scp "${SSHOPT[@]}" ...`。
+- **scp 接 `| grep`/`| head` 管道后 `$?` 是 grep 的退出码，不是 scp 的**：会看到 rc=1 却文件已到、或 rc=0 却没传到。判断传输成败只在远端 `md5sum` 复核，绝不读管道后的 rc；要在脚本里裸跑 scp 并当场 `rc=$?`（不接管道），最后仍以目标端 MD5 为准。
 - 掌机 `load average` 会飙到 10+，此时 SSH 握手卡在 banner exchange（`Connection timed out during banner exchange`）。给 `ConnectTimeout=60`，长命令放后台 `nohup ... > /tmp/x.log 2>&1 &`，隔一会儿读日志，别前台干等。
 - 掌机内存小（约 352M + 112M swap），大文件 md5 校验放 Mac 侧算，别在掌机上跑重活。
 - 长传输出错宁可从头重传并校验，也不在残缺包上继续操作。
@@ -57,20 +66,25 @@ metadata:
   - 启动器层：继承 labwc 环境直接跑 `.desktop` 的 `Exec`，rc=124（timeout 杀）=程序没坏，问题在图标配置或残留进程占端口。
   - 修复二法：坏二进制用替代程序顶上（改 `.desktop` 的 `Exec`，改前 `cp .bak`）；启动器被残留拖垮（脚本开头加启动前 `pkill` 清残留）。
 - **有 `--render '<keys>' out.png` 无头模式时优先用它验收**：按键驱动的离线工具（罗盘/读数类）靠这个模式不依赖帧缓冲和键盘，SSH 会话里就能确定性出图。按键序列格式读仓库 `tests/native/render.sh`。判据：`rc=0` + PNG 尺寸对（读文件头 `struct.unpack('>II', d[16:24])`，如 `320 x 170`）+ 把 PNG scp 回本地用 vision_analyze 看一眼不是黑屏白屏。注意无头模式常把 `--help`/`--version` 也当非法参数、只回 usage 且 rc=1，别误判成程序坏。
+- **要真机看画面/测交互（不只是 rc=124 证明活着）**：画在 wayland compositor 的应用用 grim 截图；画在 `/dev/fb0` 的嵌入式应用 grim 抓不到，要直读帧缓冲；带 debug/lab 通道的应用优先走 debug 工具读屏发键；必须测实体按键时用 uinput 虚拟键盘临时注入。完整手法见 `references/gui-app-live-testing.md`。
 - **dpkg -i 成功且依赖齐全后，别在不稳定 SSH 链路上跑 `apt-get -f install`**：会 Broken pipe，还可能假死占 dpkg 锁。先用 `for p in libc6 libstdc++6 libsqlite3-0 …; do dpkg -s $p >/dev/null 2>&1 && echo "$p OK" || echo "$p MISSING"; done` 逐项核对，再直接测已装二进制。
 
 - 可复制的完整配方见 `references/deb-install-and-repair.md`。
 - 往模拟器灌游戏（GBA/ROM）见 `references/game-rom-loading.md`。
 - 调整熄屏/休眠/充电保持唤醒见 `references/power-management.md`。
+- 真机实测 GUI 应用（看画面 + 测交互：lab/debug 通道、直读 fb0、uinput 注入、截图验收）见 `references/gui-app-live-testing.md`。
 - 配置全局代理 / 翻墙（czproxy 自带 mihomo + 订阅链接，先验证后开 TUN）见 `references/proxy-setup.md`。
 - 给掌机应用导入登录态（如 ZeroTube 的 YouTube cookies.txt）见 `references/app-cookies.md`。
+- 用户甩一批应用名要从应用商店 registry 批量装（share_code 定位、大 registry 设备端解析、状态文件驱动的后台安装脚本）见 `references/appstore-registry-batch-install.md`。
 
 ## 交付纪律
 - 这是长活：按 `delegated-work-supervision` 铁律一回话，前台只回话，传输/装包放后台，别用 sleep 轮询吞掉回话窗口。
 - **排障类任务先给阶段性结论再深挖**：连续探测几轮就先回一句“已排除哪几层、现在查哪层”，别把整套排查跑完才开口。用户连发追问就是回话窗口被吞的信号，比晚几分钟给结论更伤。
+- **实测软件的汇报直接给结论 + 截图路径，别铺陈过程**：用户要的是“测了没、过没过”，每个软件一行列通过项和截图路径即可。用户明确反感在给出作品/结果前堆过程解释——过程留给自己和日志，回复只给结果。
 - **后台持续运行用 `terminal(background=true, notify=true)`**：不要在前台 `terminal` 命令里用 `&` / `nohup` / `setsid` / `disown`，运行时会拒绝执行整条命令并报错，白耗一轮。掌机上要长期驻留的程序，用后台任务启动后立刻回话。
 - **绝不在前台 `terminal` 调用里串 `sleep 100; ssh ... cat log`**：这一条命令就把回话窗口堵死 100 秒，用户连发几条催消息都得不到回应，比活没干完严重得多。正确做法：用 `terminal(background=true, notify=true)` 起后台、发完立刻回文本，靠通知或下次调用读日志；后台跑着时用户发消息，先回一句文本再继续查日志。
 - **给用户报结果前自己先验证**：说"某站通了"之前必须真跑 `curl ... -w '%{http_code}'` 看到 200；只拿出口 IP 是境外就推断"翻墙全通"会被 DNS 污染打脸（见 `references/proxy-setup.md`）。报之前测具体目标站，报不出来就直说还没验证，别先报喜再改口。
+- **报"后台在装/在跑"前先验目标身份**：多级跳板里命令可能因嵌套引号落在 Mac/容器本地，仍回 `STARTED pid=...`。远程脚本首行落 `hostname/uname -m/whoami`，跑前核对是掌机（aarch64+trixie+admin），再 `pgrep` 确认进程在目标机上；两项缺一就是幻影进度，别报。批量装包完整核对见 `references/appstore-registry-batch-install.md`。
 - **后台任务期间用户发消息，先回一句文本再继续查日志**：用户催回是第一优先级，日志晚读几十秒无妨，不回消息会被骂。这一句必须带**具体现状**——哪步成了、卡在哪一步、卡在什么现象上，别只回「等通知 / 还在跑」这种空话；用户对空话会直接骂「还没成功吗」。确实不知道就直说不知道，并给出下一步动作。
 - **命令经 `| grep`/`| head` 管道时 `output_preview` 是空的，别当成卡死**：管道全缓冲，SSH 输出要等进程退出才一次性刷出；中途 poll 只看得到空 preview。这类命令靠 `notify_on_complete` 一次到位，别隔几秒 poll 一遍——重复 poll 既烧回话窗口又拿不到新信息。`notify_on_complete=true` 的后台任务，poll 一次看到空 preview 就收手，工具会明确提示「别再 poll」——照做，回话等通知，别连着 poll 七八次。真要看中间进度，就别接管道、让输出直写日志文件再单独读。
 - **`tailscale up` 无 authkey 会挂住**：它会打印 AuthURL 后一直等交互登录，前台命令看着像卡死。要么 `--authkey=<key>` 一步登录（见 remote-browser-cdp-ops 技能），要么开头 `timeout 60` 兜底先清残留 `pkill -f 'tailscale up'`。判定登录成功用 `tailscale status` 出节点 + `tailscale ip -4` 出地址，别看 `up` 的退出码。

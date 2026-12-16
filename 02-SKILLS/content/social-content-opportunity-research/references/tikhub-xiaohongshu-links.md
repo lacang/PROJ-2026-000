@@ -44,6 +44,16 @@ final = r.geturl()   # https://www.xiaohongshu.com/discovery/item/<note_id>?...&
 
 **层级差异速记**：详情＝`data.data[]`（可能套 `note_list`）；评论＝`data.comments[]`（套 `sub_comments`）。别用同一个路径去取，这是最易踩的解析坑。
 
+## 主页分享链接（profile）——单篇脚本无解，换读法
+
+短链 302 的最终 URL 是 `/user/profile/<id>`（不是 `/discovery/item/<id>`）时，这是**作者主页分享**，`social_fetch.py` 的单篇笔记接口解析不出来，别在它上面反复试参数。正确做法：
+
+- 移动 UA（iPhone Safari）裸连短链拿 302 最终 URL，先确认是 `/user/profile/` 而非单篇。
+- 主页分享页用 `web_extract` 直接读即可拿到作者名、小红书号、IP 属地、简介、关注/粉丝/获赞与收藏的**约数**——这类页面不像单篇那样必落 `IP at risk`，可以读。
+- 口令里的数字（如“3841 次赞与收藏”）和页面约数（如“1K+”）对不上是正常的：页面只给约数。**台账里如实标注口径差异，不逐条核对、不编精确值。**
+- 简介里提到的项目/产品/账号，用 `web_search` 去官网 + GitHub 核实本体再落笔，别照抄营销话。
+- 双落盘：台账写链接条目；若项目是工具/硬件/开源项目，去 `工具线索速查册.md` 对应分类加一行，标“已核实（官网+GitHub）”并回链台账条目号。
+
 ## 抖音短链两个坑（已固化进脚本）
 
 1. 抖音视频用 `app/v3/fetch_one_video_by_share_url?share_url=`，不是 `fetch_video_detail`（后者 404）。
