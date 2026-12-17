@@ -29,6 +29,11 @@
 4. 非交互装依赖（`DEBIAN_FRONTEND=noninteractive`）+ `dpkg -i`／升级。
 5. 每条结果（OK/SKIP/FAIL）追加写状态文件 + 日志，末尾写 `DONE` 标记。
 
+依赖解法的坑（实测）：
+- 本地 .deb 直接交给 apt 解依赖：`sudo -n apt-get install -y --no-install-recommends /path/x.deb`，失败再 `dpkg -i` + `apt-get install -f -y --no-install-recommends` 兜底。**别用正则从 Depends 字段抽包名拼 `apt-get install`**——会把版本号（`2.38`、`3.9`）当包名、apt 找不到包整条命令失败，还会连带拉一堆无关大包。
+- 脚本首项装完就卡住（如第一项 qigua OK，其余全无）时先看日志最后几行：apt 拉依赖时倒在某源上（典型是 198.18.0.x fake-ip 残留，见主 SKILL「远程命令与装包」），修源后只需补装剩余项。
+- 中途被打断的批次：读状态文件（可能只有 `TOTAL=N` + 前几行）+ 逐包 `dpkg-query -W -f='${Version}' <pkg>` 核实际已装，只补没装的；用户后来明确让删除的包（如 zerotube）跳过不重装。别整批从头重跑，也别把 `TOTAL=N` 当成装完。
+
 启动：`setsid nohup bash <脚本> >run.out 2>&1 < /dev/null &`（在 Mac 侧 SSH 命令里），脚本自包含、断连不影响。另开 `terminal(background=true, notify=true)` 盯状态文件出现 `DONE` 再读汇总，别前台 sleep 轮询（见主 SKILL「交付纪律」）。
 
 ## 启动后先验身份和进程，别信 STARTED

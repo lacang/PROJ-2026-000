@@ -77,6 +77,11 @@ metadata:
 
 配置存在 ≠ 生效；文件落盘 ≠ 能力可用；计划 ≠ 完成。
 
+## 找回旧会话上下文（用户说「那天让你做的 X」时）
+- `session_search` 的 FTS5 对中文词默认按 AND 拼，零命中不等于没聊过；先换 OR/单词再试。
+- 仍找不到时直接查库：Python `sqlite3` 读 `/opt/data/state.db`，表 `messages(id, session_id, role, content, timestamp)` join `sessions(id, title)`，用 `content LIKE '%关键词%' AND role='user' AND timestamp > strftime('%s','YYYY-MM-DD')` 按时间排序读最近几条用户原话（时间戳是 unix epoch，显示时 +8 小时）。用户说的「那天」就是最近几天，直接扫最近几天的 user 消息最准，比关键词更长可信。
+- 找到任务后先核实现场而不是重启：亮点就在手边的状态文件 / 日志 / 远程机器实装清单，确认哪些已经做了、哪些没做完，再接着做。
+
 ## 技能体系维护
 - 改技能用 `skill_manage`，只动自己 profile 的，不碰别人。
 - 从失败里提炼 lesson 写进技能（按主题），不堆进 memory（memory 只放每次会话都要用的几句）。

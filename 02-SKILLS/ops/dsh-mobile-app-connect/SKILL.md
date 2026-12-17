@@ -58,6 +58,14 @@ metadata:
 - 无隐蔽路径的 `/m/api/...` 曾经返回 200 是 SPA 首页 fallback（HTML），不是接口暴露；现在 `^~ /m/api/` 已接管，返回真接口 JSON，无口令仍 401。
 - **判断桥通没通看错误码**：公网 bootstrap 返 **401（auth-required）就是链路通了**（只是 token 没带对），返 **502 / bridge-unavailable 才是真断**。别把 401 当故障继续反复重启。
 - **改启动参数要连看门狗一起改**：实际拉起 web 的是 cron `dsh_web_guard.sh`（每 5 分钟按 `PROC_PATTERN` 匹配进程，不匹配就重拉）→ `/opt/data/cache/start_dsh.sh`，**不是** `feiyu_web_start.sh`。只改一处会被看门狗用旧参数覆盖回去；两处的 `dsh web` 命令行与 `PROC_PATTERN` 必须一致，改前各自备份 `.bak-20261201_fixnet`。web 进程必须注入 `ARK_API_KEY`（大肥鱼切火山 key 后），否则模型选不中。重启后 App 存的口令可能失效，让用户去 App 重填（口令读 `<本机凭据文件>/mobile-remote/auth-token`，私聊单独发，不进文件/日志）。
+- **诊断"连不上"别看 `dsh-help-me-to-ask.log` 的 DeepSeek `QUOTA`/`402`/`Insufficient Balance`**：那是 help-me-to-ask 插件的旧 fallback 日志，不是 DSH 主模型链路。主链路是火山 Ark（`cordis.patch.yml` 的 `provider: ark`，web 进程注入 `ARK_API_KEY`）；判据是火山 API 实测与那份配置。拿旧 fallback 日志下"DSH 断网/欠费"结论会被用户当场纠正。
+
+## App 卡在"连接中…"但服务端全绿
+
+截图显示 IP + "连接中…"不等于服务端断了。按层确认：公网 `/`、`/m` 200 → 3080/3082 在听 → `/m/api/bootstrap` 无 token 返 401（=链路通、门禁在，不是故障）→ nginx 确有 `/m/api/` location 反代到 3082 → 容器内直连 3082 答 `auth-required`。全绿就别重启 web、别改 nginx：问题在 App 本地（缓存的口令、长连接状态显示卡住、旧 token）。
+
+- 让用户**彻底杀掉 App 进程重开**，仍卡就重填地址与口令（口令从 `auth-token` 读，私聊单独发）。重开后看 `session-activity.json` 时间戳有没有新写入。
+- 顺手查一条：`/m/api/` 上若被加过 `auth_basic`（如 `.pda_htpasswd` 之类），App 不发 Basic Auth 头，会一直"连接中…"——见上面"nginx 别加 auth_basic"那条。判据是那个 location 的**实际生效配置**（`nginx -T` / 完整 conf），不是 htpasswd 文件的 mtime：据文件时间推断"口令轮换导致 App 失效"是被 `auth-token` 未变推翻过的错路。
 
 ## 链路通但功能废：测试通过却开不了会话
 - **「测试通过」≠能用，连不上分两类**：App 面板「测试通过」、上次错误「无」、diagnostics `mobileOnline=1`、bootstrap 200，只证明链路通；若 `POST /m/api/sessions` 返 400 `gateway/service-unavailable: session/modelCatalog: active Service "sessionController" is unavailable`，是功能废。此时查 `/UkkchWUvsBMb/api/diagnostics`：`services.workspaceRegistry`、`checks.workspaces`、`checks.hostCapabilities['workspaceRegistry.stateWrite']` 任一为 false/missing，notes 里出现 `workspaceRegistry.stateWrite=missing`，即 workspaceRegistry 没激活、sessionController pending 的连锁。别反复重启网络层，问题在宿主能力。

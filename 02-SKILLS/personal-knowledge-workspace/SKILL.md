@@ -592,6 +592,7 @@ sed -n '120,180p' 大文件.md           # 只读那一节
 - **坑：以为用户设备上的 Obsidian 要装在服务器上。** Obsidian 是 Electron 桌面程序，没有 headless 版本，容器里装不了也起不来——但这不构成障碍：**库（Markdown + `.obsidian/` + Git）在服务器，客户端在用户设备**。预置 `.obsidian/` 配置让第一次打开就可用，并给一档零安装备选（直接看 GitHub 网页）。部署边界、配置内容与三步说明见 `references/obsidian-vault-setup.md`。
 - **坑：用临时改名的稿件覆盖 Vault 里已有笔记，frontmatter 没改回。** 先生成 `xxx-分角色版.md`（frontmatter 的 `permalink`/`title` 带「分角色版」），再 `cp` 覆盖原路径 `xxx.md`，结果标题和永久链接还留着旧名 → Obsidian 里双链错位、可能被当成两篇。覆盖后必须 patch frontmatter 的 `permalink`/`title` 回原值，并 `head -6` 确认。先 `cp` 原文件到 scratch 留回滚底。
 - **坑：以为宿主机上的凭据/配置容器能看见。** 容器只挂了指定目录，宿主机 `~/.config/gh`、`~/.ssh` 在容器里完全不可见。先 `findmnt -T $HERMES_HOME` 确认挂载范围，再断定“没有配置”。
+- **坑：用 `patch` 改带编号的纪律/规则文件时只匹配行前缀。** `old_string` 只取到行中一段，替换文本会被插进那一行中间，后半行残留，同一条规则于是出现两份、编号重复（也顺带把原条目里的日期归属弄丢）。改编号规则行时 `old_string` 取**完整那一行**（含行尾），改完立刻 `grep -n '^[0-9]' <文件>` 数一遍条数与编号是否连续，发现重复就重写该行而不是再叠一条。
 
 ## 自主推进的执行纪律
 

@@ -49,6 +49,21 @@ metadata:
 - 坑：用 curl 打 WebSocket 隧道（根路径/token 路径/带 Upgrade 头）可能返回 404 或 200，判不了隧道死活——curl 不发真正的 WS 二进制帧，也走不到 bridge 的 SSH 转发。必须用 ProxyCommand 脚本跑一次真 SSH 登录（`whoami; id -u`）才算数。对方报 HTTP 403 时先自己真握手复测，别据此判定隧道坏了。
 - 本机握手成功只是必要条件。对方能否真的登进，只有对方自己跑一次才算数；交付后如实写"本地已验 / 对方未验"。
 
+## 手上只有密码文件时：不依赖 sshpass 的 askpass 写法
+
+有账号密码文件、要按密码认证登录（不假设环境装了 sshpass）时，用 askpass helper（600 脚本从密码文件读值）。关键是 `SSH_ASKPASS_REQUIRE=force` + `DISPLAY` + `setsid` + stdin 重定向 `/dev/null`，否则 ssh 仍从终端读密码、根本不调 helper：
+
+```bash
+printf '#!/bin/sh\ncat /path/to/passfile\n' > /path/to/ap.sh && chmod 700 /path/to/ap.sh
+SSH_ASKPASS=/path/to/ap.sh SSH_ASKPASS_REQUIRE=force DISPLAY=:0 \
+  setsid ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+  user@host 'whoami; id -u' < /dev/null
+```
+
+- helper 必须有执行位；密码文件 600；helper 内容里不回显密码本身。
+- helper 落 `/tmp` 或 scratch，用完删除，别留在工作台。
+- 密码认证被服务端拒绝、而机器里有可用私钥时，**先用私钥登录确认接入卡可用**，别急着重置密码——重置会覆盖当前真实密码，并把其他正在用密码的智能体一起踢掉。报告里分开写"密码认证失败 / 密钥登录成功 / 卡是否可用"三件事，别合成一句。
+
 ## 直连被墙时的兜底：HTTPS 上的 WebSocket 隧道
 公网 TCP 端口被黑名单 + 云安全组双挡，而出网 HTTPS 通时，走 WebSocket 承载 SSH。完整配方见 `references/ws-tunnel-ssh-fallback.md`。要点：quick tunnel 地址重启会变，必须留刷新办法或改固定域名。
 

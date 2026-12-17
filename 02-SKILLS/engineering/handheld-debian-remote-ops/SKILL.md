@@ -13,15 +13,16 @@ metadata:
 # 掌机 Debian 远程运维
 
 ## When to Use
-通过 SSH 给跑 Debian 的 M5Stack Cardputer Zero 掌机传文件、装 deb 包、盘点配置时加载。容器直连不到掌机所在网段，必须走 Mac 跳板。从 GitHub 仓库取成品 deb 与校验文件、装完做无头渲染验收也走这里。
+通过 SSH 给跑 Debian 的 M5Stack Cardputer Zero 掌机传文件、装 deb 包、盘点配置时加载。容器连不到家用局域网网段，**首选直连 tailnet IP**（22 口，地址与账号见 <本机凭据文件>.md；容器所在服务器在 tailnet 里），Mac 跳板只在 tailnet 不通时备用。从 GitHub 仓库取成品 deb 与校验文件、装完做无头渲染验收也走这里。
 
 ## 连接拓扑（实测）
 - 容器/本机 `ssh admin@192.168.31.235` 会超时连不上；掌机在局域网，Mac 能连。
-- 正确路径：`ssh mac 'ssh -i ~/.ssh/cardputer_zero_ed25519 admin@192.168.31.235 "<cmd>"'`，密钥只在 Mac 上。
+- **Tailscale 直连是当前主路径（实测）**：容器可直接 `ssh admin@<掌机 tailnet IP>` 到 22 口（容器宿主机在 tailnet 里，延迟数百毫秒）。Mac 上没有 `tailscale` CLI/App、连不了 tailnet IP，别经 Mac 去连。掌机只有密码（账号 admin，密码查 <本机凭据文件>.md）没有容器公钥时，用下面 SSH_ASKPASS 方式喂密码直连，固定带 `-o ConnectTimeout=20 -o StrictHostKeyChecking=no -o NumberOfPasswordPrompts=1`。
+- 正确路径（局域网备选）：`ssh mac 'ssh -i ~/.ssh/cardputer_zero_ed25519 admin@192.168.31.235 "<cmd>"'`，密钥只在 Mac 上。
 - **连接失败先判路径活着没，别只当认证错**：容器→Mac 走跳板 `127.0.0.1:2222` 反向隧道，隧道会断（`ss -ltnp | grep 2222` 无监听、容器 `ssh mac` 报 `channel 0: open failed` / `stdio forwarding failed` 就是隧道掉了，不是密码问题）。隧道断了设备侧一切探测都做不了。
 - **新刷系统/Tailscale 设备：认证没建好时立刻止损，别轮试用户名和 key**：`tailscale status` 看到设备在线、`Permission denied (publickey,password)` 且 banner 提示 `valid user has been set up`，说明是首次开机、用户映射和公钥都没注入，不是找对用户名就能连。`tailscale ssh` 强制严格校验 host key、`-o` 参数不收，容器侧无 sshpass/paramiko 时别在这上面耗。直接告诉用户：设备本机登录一次或接回 USB，先把 Hermes 公钥注入 `authorized_keys` 再谈远程设置。换网段/重刷后旧 key（如 `cardputer_zero_ed25519`）大概率已失效，别默认它还管用。
 - **认证坏掉后用户改提「换个远控工具吧，远程太费劲」（PiuLink/ToDesk/anydesk 之类）：先点破换工具治不了本，别真去下载安装验证**：换工具只换了控制通道，任何远控的被控端都得先能在目标机上成功登录一次才能装；认证进不去时没有一个远控工具能绕过这一步。明确回「卡的是认证不是通道，先把登录凭据解决」，再判断是否值得深挖那个工具本身。工具线索可以先 web_search + 仓库核实并落台账，但结论要落到它解不解决眼前这个故障。
-- **容器要连只有密码、没有密钥的另一台主机（如登服务器查 `tailscale status` 找掌机 tailnet IP），且没装 sshpass/paramiko 时，用 SSH_ASKPASS 喂密码，不要交互等输入**：先把密码文件写成 600 的 helper 脚本 `#!/bin/sh` + `cat <密码文件>`，再 `env SSH_ASKPASS=<helper> SSH_ASKPASS_REQUIRE=force DISPLAY=:0 setsid ssh -o StrictHostKeyChecking=no <user>@<host> '<cmd>' < /dev/null`。`setsid` + `< /dev/null` 让它不占 TTY、不挂起，`SSH_ASKPASS_REQUIRE=force` 强制走 askpass，`DISPLAY` 只是满足触发条件（无需真桌面）。这和上面「设备认证没建好别耗」不冲突：那条说的是连**设备**，本条是连**服务器**读信息。
+- **容器要连只有密码、没有密钥的另一台主机（如登服务器查 `tailscale status` 找掌机 tailnet IP），且没装 sshpass/paramiko 时，用 SSH_ASKPASS 喂密码，不要交互等输入**：先把密码文件写成 600 的 helper 脚本 `#!/bin/sh` + `cat <密码文件>`，再 `env SSH_ASKPASS=<helper> SSH_ASKPASS_REQUIRE=force DISPLAY=:0 setsid ssh -o StrictHostKeyChecking=no <user>@<host> '<cmd>' < /dev/null`。`setsid` + `< /dev/null` 让它不占 TTY、不挂起，`SSH_ASKPASS_REQUIRE=force` 强制走 askpass，`DISPLAY` 只是满足触发条件（无需真桌面；实测不写 DISPLAY、用 `setsid -w` 也能连上）。连掌机本身同样可用这条（密码认证已就绪时）；「设备认证没建好别耗」说的是设备端还没建账号/没开密码登录的情况，两回事。
 - 设备可能同时挂在局域网和 Tailscale（`tailscale status` 里 `cardputer-zero`）两套地址；局域网断时用 tailnet IP 是备选，但同样要先确认认证已就绪。
 - **tailnet IP + 跳板 `-W` 转发是 Mac 反向隧道断掉后的可靠主路径**：只要有一台能到 tailnet 的跳板机，用 `ssh -i <本机私钥> -o ProxyCommand="ssh <跳板机> -W %h:%p" <用户>@<tailnet-ip>` 直连设备，不依赖 Mac 反向隧道（隧道断时容器 `ssh mac` 报 `channel 0: open failed`）。先 `tailscale status` 确认设备在线和 tailnet IP 再走这条。
 - **登录被拒先查自己公钥在不在设备里，别轮试用户名/key**：`authorized_keys` 可并列多把公钥，加自己那行不会顶掉 Codex 或别人已有的 key，双方能同时访问。确认自己公钥不在设备里时，让当前有设备访问权的一方（用户本人/手机 Codex）把自己的 `ssh-ed25519 ...` **追加**进设备 `~/.ssh/authorized_keys`（追加不覆盖，对方的 key 留着别删），到位后立刻重试登录，别继续猜认证方式。
@@ -54,6 +55,7 @@ metadata:
 - **别再嵌一层 `ssh mac 'bash -s' <<'OUTER'`**：外层 heredoc 会被管道吞掉，只回显脚本文本、不执行。固定可靠模式：本地写脚本 → scp 到 Mac → `ssh mac 'bash /tmp/x.sh'` → 结果落 Mac 本地文件 → `ssh mac cat` 读回。判断跑没跑先看 Mac 本地日志，别凭掌机侧文件在不在猜。
 - **一条 SSH 会话跑完整条链**：续传→校验→解压→装包→修依赖写进同一个远程脚本，别每步新建握手（掌机握手按分钟计）。
 - **Mac wrapper 脚本的日志必须写 Mac 本地路径**：掌机侧命令用 Mac 上的 `probe_*.sh` 包一层后台跑时，`> ~/xxx.out` 要落在 Mac 用户目录；若写成掌机的 `/home/admin/xxx.log`，Mac 没那目录，重定向静默失败、日志全丢，会误判成"没跑成/没传完"而白重传一遍。掌机侧输出只在 `ssh $HOST 'bash -s' >>~/log` 的 heredoc 里重定向到掌机路径。判断脚本到底跑没跑，先看 Mac 本地日志。
+- **apt 报连不上 `198.18.0.x` = 停掉的 mihomo/czproxy 留在 `/etc/hosts` 的 fake-ip 残留**：日志出现 `Unable to connect to archive.raspberrypi.com:http: [IP: 198.18.0.6 80]` 或连接超时，先 `grep -n 198.18 /etc/hosts`——代理劫持 DNS 时写入的行（如 `198.18.0.5 archive.raspberrypi.com`）停掉服务后不会自己消失。备份后 `sudo -n sed -i '/archive.raspberrypi.com/d' /etc/hosts`，再 `curl -sI http://archive.raspberrypi.com/debian/dists/trixie/Release` 见到 HTTP 200 即通；`getent hosts` 可能还回旧假 IP（缓存），以 curl 实际结果为准。
 - **apt 官方源会假死**：`apt-get -f install` 卡在 deb.debian.org 下载能占 dpkg 锁 20+ 分钟、把 load 拖到 10+。把 `/etc/apt/sources.list.d/debian.sources` 的 `deb.debian.org` 换成 `mirrors.tuna.tsinghua.edu.cn`（先备份 `.bak`），`apt-get update` 从 21 分钟降到 21 秒。
 - **卡死的 apt 先解锁再重试**：`ps aux | grep apt` 找 PID → `sudo -n kill -9 <pid>` → `sudo -n fuser -k /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock` → `sudo -n dpkg --configure -a`。
 - **修依赖用非交互**：`DEBIAN_FRONTEND=noninteractive apt-get -f install -y`，避免确认提示卡住无人应答。
