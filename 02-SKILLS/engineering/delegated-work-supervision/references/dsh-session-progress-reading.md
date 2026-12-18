@@ -28,6 +28,15 @@ for ln in lines[-80:]:
 
 - 另有一个会话索引 `~/.dsh/storages/session_projcache/sessions/<session-id>.json`，含 `turnBoundary`，可用来定位轮次边界。
 
+## 取回最初立项原文（用户给 DSH 的第一句话）
+
+用户说「你去读一下最初那个立项说明，我给 DSH 的第一句话」时，仓里的项目书可能是整理重排过的版本，原文在会话里：
+
+- 本机路径 `<本机凭据文件>/sessions/--root--/<session-id>/session.v4.jsonl.zstd`（在 Mac 上是 `~/.dsh/...`）；`<session-id>` 从 `~/.dsh/storages/session_projcache/sessions/<id>.json` 的 mtime 对出来，别拿错会话。
+- 容器里没有 `zstd` 命令行、也没装 `zstandard` 模块时，Hermes 自己的 Python 3.14 带标准库：`from compression import zstd; data = zstd.decompress(open(p,'rb').read()).decode('utf-8','replace')`。第一行是文件头，之后每行一个事件。
+- 正文在 `type == 'user/message'` 的事件里，文本是 `data['content']` 里各块的 `text` 拼起来。**按顺序把前几条都打头 200 字看一眼再定哪条是立项书**——第一条 `user/message` 可能是会话包装或系统注入，真正的立项书常是第二条（本项目里是 6544 字那份《立项书 V1.0》，含「阶段一：个人史料基础设施」「首期验收标准」）。
+- 解出来先落 `/opt/data/cache/scratch/orig_first_msg.txt`，再按章节号（第十二/十三/2.6 这类）逐段和交接包对照，偏离写进裁定文档要带章节号。
+
 ## 判断「在跑 / 停了」的多路证据，缺一不可
 
 1. **会话 mtime**：`stat -f "%Sm" -t "%H:%M:%S" <session.v4.jsonl.zstd>` 对 `date +%H:%M:%S`。mtime 停在几十分钟前 = 没在写。
@@ -42,6 +51,13 @@ for ln in lines[-80:]:
 - **日志文件可能只有几行、写好几小时没动**：例如某个补导脚本的 `/tmp/*_import.log` 停在磁盘保护行（`low disk ... waiting`），那说明脚本早就停了，不是「在跑」。要读日志最后一行 + mtime，不要只看它存在。
 - **用户说「导到某月某号了」要对得上现场证据**：照片类任务的编号（如 `R002xxxx`）和拍摄日期不是一回事。先查库里日期范围、再查会话里它实际处理的编号，对不上就如实说「对不上我查到的东西」，别顺着用户的话编一个进度。
 - **读取全程只读**：`sqlite3 "file:<db>?mode=ro"`、解压日志只读。用户在 monitor 场景常说「只盯不接手」，此时绝不写照片库、不改脚本、不指挥 DSH；直到用户明确改口「让它接着弄」才通过 GUI 递话。
+
+## 服务器侧（<本机凭据文件>）补充：判一次会话/蜂群任务跑完没
+
+- 会话目录 `<本机凭据文件>/sessions/<slug>/<session-id>/session.v4.jsonl.zstd`，slug 是 cwd 路径变体（`--opt-data--`、`--root--`）；按 mtime 找最近改动的那个目录。解压优先用 Hermes 的 python 3.14 标准库 `from compression import zstd`，或 `/usr/local/bin/python3`（已挂 Hermes venv，带 `zstandard`）。
+- 判「跑完没」看最后一条事件：末行 `turn/end` 且 `data.reason.kind == "completed"` = 这轮正常收工，mtime 停在此后就是没在跑；末尾还停在 `step/start` 或在写 `assistant/message` 才是真在跑。
+- 判「是不是用了蜂群」：聚合事件 `type == "tool/call"` 的 `data.name` 计数——出现 `agent_teams_create` / `agent_teams_status` / `subagent` / `list_agents` / `wait_agent` / `send_message` 才是蜂群；只有 `bash`/`edit` 那是一个个串着干。同名工具包在 `@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-agent-team`。
+- 用户说「我今天拿蜂群跑了一个，现在应该也在跑吧」——先查最新会话的末事件与 mtime 再答，不要把「应该」当事实；跑完了就说跑完以及结论（哪一步收尾、多少门禁绿）。
 
 ## 递进：从「只读盯」到「让它接着弄」
 

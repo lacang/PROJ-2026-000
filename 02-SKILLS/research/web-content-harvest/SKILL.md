@@ -36,7 +36,7 @@ metadata:
 1. 正版平台（微信读书／得到／当当）有电子版 → 最稳，但常要账号或付费。
 2. 公开网页全文版（AI 通读整理站一类）→ 零成本，最适合批量抓。
 3. 网盘资源 → 把链接给用户，不假设自己能下；不要为它烧代理或会员。
-4. 影子图书馆（Z-Library 一类）→ 先探域名：这类站域名频繁失效、活着的多挂反爬验证和登录墙。浏览器能开不代表能下。需要账号时先 `browser_vault action=list` 查有没有存好的；没有就如实说走不通，不猜密码、不替用户注册、不在聊天里收密码。curl 的出口和浏览器代理常常不是一条路，探活优先用浏览器。
+4. 影子图书馆（Z-Library 一类）→ 有现成 CLI 就别拿浏览器硬扛：`heartleo/zlib`（Go 单文件，6k+ 星）自带多镜像探活、登录、搜索、下载、推 Kindle/微信读书，已装在 `/opt/data/apps/zlib-cli/zlib`（也在 `~/.local/bin/zlib`），用法见 `references/zlib-cli.md`。域名探活用 `zlib doctor`，登录 `zlib login --domain <可达域名>`。账号从 `<本机凭据文件>.md` 的 Z-Library 段取（可能不止一条、备注「未验证」的逐个试，密码不进聊天）；没有存好的账号就如实说走不通，不猜密码、不替用户注册、不在聊天里收密码。容器出网必须带 `HTTPS_PROXY=http://127.0.0.1:7890 HTTP_PROXY=http://127.0.0.1:7890`（不加会全 timeout）。浏览器只在这条 CLI 走不通时兜底，同样先 `browser_vault action=list` 查账号。
 5. Anna's Archive → 主域 annas-archive.org 常不可达，`.gl` 能开但搜索页有 JS 反爬（curl 直取 403，浏览器 daemon 会被慢加载卡死）。别在此反复重启浏览器硬扛。先用 `web_search site:annas-archive.org <ISBN/书名>` 查索引有没有该条目；索引无命中就如实说这条路拿不到。清卡死的 browser daemon 时，杀进程的脚本自身命令行别含匹配串，否则会连父 shell 一起杀。
 
 平台全都没有电子版、只找到实体书售卖信息，就是「这本书全网无电子版」的结论，照实说，不要拿近名课程凑数。

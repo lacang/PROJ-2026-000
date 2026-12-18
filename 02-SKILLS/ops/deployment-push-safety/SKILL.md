@@ -39,6 +39,7 @@ metadata:
 - 推送后摘要核对：失败也要继续写 meta，别让 set -e + pipefail 把只读查询失败变成「已推未记账」的中止；给失败值一个「请手工核对」占位。
 - 收尾：验证不通过就执行对应回滚脚本，不在原标签上硬修。
 - Git 提交：只 add 本次改动的文件；工作区常驻其他任务的 staged 变更，别顺手一起提交。
+- 容器里向私有 GitHub 仓推提交（无凭据缓存，又不把 token 写进 URL/命令行）：把凭据文件路径（600）交给 `GIT_ASKPASS` 脚本，按提示文本分支——`case "$1" in *sername*) echo x-access-token;; *) cat <token 文件>;; esac`，再 `GIT_ASKPASS=<script> GIT_TERMINAL_PROMPT=0 git push`。用户名和密码两个提示都回同一个串会报 `Invalid username or token`；也不要用 `git remote set-url` 把 token 拼进 URL，它会落进 `.git/config`。
 - 新报告落盘后挂进项目索引（PROJECT_INDEX.md 报告表），否则等于没写。
 
 ## 无真实基础设施时的验证

@@ -46,6 +46,10 @@ metadata:
 - 登录页 tab / 发送验证码 / 登录按钮用 CDP 真实 mouse click（`Input.dispatchMouseEvent`）触发，touch 和 JS click 都切不动；协议勾选框是例外，要 JS click 才从 `agreement-icon` 变 `agreement-icon checked`。
 - 登录点击后导航有延迟，立刻按 `login.html` 匹配标签会报 NO_TAB，等一下重查 `/json/list` 再判断，别把登录成功当失败。
 
+## 其他通道：DSH 插件（候选，未实测）
+
+DSH 插件生态里有一批买家比价插件：`YuYia222/dsh-taobao-advisor`（侧边栏、报型号比价、导 Excel）、`IndexQAQ/dsh-price-compare`（经已登录 Chrome 的 cdp-bridge 查京东/淘宝）、`SunlitCrack/dsh-price-compare`（淘宝/京东/拼多多/抖音商城同款比价，SKU 归一化、到手价、历史价）、`MeshTok/dsh-plugin-yuantoutao`（淘宝/京东/拼多多 搜索+比价+券）。都是新仓库，用前读 README 试跑；前提仍是登录态，读价规矩（选到规格、结算页真价）不变。`world-geniuses/dsh-plugin-shop-accounts` 是商家端店铺账号管理，不是买家比价。
+
 ## 抓取流程
 登录态确认后，按 `remote-browser-cdp-ops` 的流程开新标签读页面：
 - `PUT /json/new?<url>` 开标签继承登录 cookie；ws 带 `suppress_origin=True`

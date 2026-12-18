@@ -352,6 +352,8 @@ location /s/ {
 
 还有一种：根站点是 `root /srv/www;`，你刚解包出来的 `/srv/www/<新目录>/` 会被老配置直接当静态文件吐回 200（无口令）——看起来像 auth 没生效，实际是“新目录一落地就被服务了”。两者靠 `nginx -T` 一眼分开：配置里有那块 → 服务端问题；没有 → reload 问题。
 
+`reload` 后立刻在同一条命令里打新 location，可能拿到 nginx 自带的 `405 Not Allowed` 静态 HTML——旧 worker 没退完，请求还按旧配置落到了静态 handler。隔 1–2 秒重发一次再判定；上游返回的 JSON（200/403/404）才是新块确实生效的证据。
+
 ### 坑：nginx 补丁脚本不幂等
 
 守卫 `if "location /api/" not in s:` + `assert s.count(anchor) == 1`。少了守卫重跑会插重复块；锚点漂移会把块插进**错误的 server 块**（插进 8083 那份），表现是「改了、reload 也成功，但 80 上一点反应都没有」。

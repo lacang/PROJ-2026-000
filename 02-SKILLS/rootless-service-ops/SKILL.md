@@ -233,7 +233,7 @@ SSH_ASKPASS_REQUIRE=force DISPLAY=:0 \
 
   **根因短期改不掉时，给容器加硬帽 + 带迟滞的守卫**：`docker update --memory=3g --memory-swap=4g --cpus=2 <容器>` 先把泄漏锁在单容器内、打不穿宿主；再配一个守卫脚本——**连续 N 次（不是一次）读到超阈值才重启**（单次抖动和业务高峰不算），并留一个 **disable flag**（flag 存在就跳过），避免误杀。内存从 cgroup `memory.current` / `memory.usage_in_bytes` 读，别解析 `docker stats` 的输出。实测一次 chromium 泄漏把 7.5G 宿主内存吃到只剩几百 Mi、swap 打满、load 40+，硬帽把损失限定在单容器。
 
-- **坑：按模式杀进程时把自己杀了（两种写法都会）。** `pkill -f <pattern>` 匹配整条命令行，而你执行这条命令的 shell 命令行里就含那个 pattern；`ps | grep -E '<pattern>' | awk '{print $1}' | xargs kill` 同样会命中自己——改用 `[b]` 括字符也拦不住，因为 shell 的 cmdline 里写的就是这串字面。表现统一是命令突然被 SIGTERM 中断、退出码 -15，看着像服务崩了。安全做法：先列出候选 PID 打印给人看，再逐个校验 `/proc/<pid>/comm` 与当前 `$$`/`$PPID` 不同才杀；或者优先 `s6-svc -r <服务目录>` 这类由监督进程代劳的重启方式。
+- **坑：按模式杀进程时把自己杀了（`pkill -f <pattern>` 会）。** `pkill -f` 匹配整条命令行，而你执行这条命令的 shell 命令行里就含那个 pattern，于是连自己一起杀——表现是命令突然被 SIGTERM 中断、退出码 -15，看着像服务崩了。**方括号写法对 `pkill -f` 是有效的**（实测）：`pkill -f fetch_commons.py` 自杀（-15），`pkill -f "[f]etch_commons"` 干净返回，因为正则 `[f]etch_commons` 匹配别处进程里的 `fetch_commons`，而自己的 cmdline 里是带括号的字面 `[f]etch`、不含 `fetch_commons`。更好的选择是 `pkill -x <comm>`（精确进程名，`-f` 都不给）。不要用 `ps | grep <pattern> | awk | xargs kill`（pipeline 的 grep cmdline 也含 pattern，同样自杀）；必须过滤时先打印候选 PID 人工看一眼，再排除 `$$`/`$PPID` 后逐个杀；能交给监督进程的就 `s6-svc -r <服务目录>`。
 - **坑：拿“端口能连”当“服务可用”。** 控制 API 活着不代表业务在跑；反过来业务进程活着也可能没监听。判活要同时看**端口 + 一个真实业务指标在动**。
 - **坑：单连接测一次就断定下不了。** 限速往往按连接算，先测再换直链再并行；反过来也别在拿到直链后还继续用慢路径。
 - **坑：常驻采集器的库会以「行数看着正常、文件体积失控」的方式膨胀。** 别一上来就 DELETE：先按页归因（`dbstat`）问是哪张表、再按小时数轮次抓频率回归、最后才动保留策略；只删行不 VACUUM 不会让文件变小。完整配方（归因 SQL、两层保留、备份/VACUUM/验数、境外源 RSS 兜底）见 `social-content-opportunity-research` 的 `references/collection-pipeline-ops.md`，不要在这里再写一份。

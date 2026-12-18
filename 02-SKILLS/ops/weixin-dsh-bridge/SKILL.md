@@ -44,6 +44,18 @@ description: Use when 用户想在微信跟 DSH 对话或消息以 /d 开头。�
 - 给大肥鱼接一条带登录态的采集工具时，按 `references/dsh-login-toolchain.md` 走：先查它有无自带工具再判能力，用配置字段覆盖写死路径，只给目标域 cookie，把环境变量写进所有启动脚本，最后用一次真实只读命令验收。
 - `dsh plugin ... list` 需要 pnpm 在 PATH：`export PATH=<本机凭据文件>/bin:$PATH`，否则报 `spawn pnpm ENOENT`。
 
+## DSH 的 Python 依赖：同容器直接借 Hermes 的包
+
+- DSH 用的解释器是 `/usr/local/bin/python3`（3.14.9），它的包在 `/opt/data/home/.local/lib/python3.14/site-packages`；Hermes 的包在 `/opt/hermes/.venv/lib/python3.14/site-packages`。同容器、同版本 → ABI 兼容，不用逐包重装。
+- 共享做法：在 DSH 用户 site-packages 里放一个 `.pth`（如 `hermes_venv_deps.pth`），内容一行 Hermes 的 site-packages 绝对路径。DSH 自己的 site 排在 sys.path 前面，它自己装的包优先、缺的才落到 Hermes 那份，不覆盖它。加完用 `/usr/local/bin/python3 -c "import aiohttp, fastapi, pydantic, requests"` 验一遍，并确认 sys.path 末尾出现该路径。
+- 两边都没有的包照常单独装：`python3 -m pip install --break-system-packages <pkg>`。`dsh-feiyu` 插件的抖音通道要 `patchright` + Chromium（装完再 `python3 -m patchright install chromium`），Hermes 侧也没装过。
+
+## DSH 自身能力：AGENTS.md 与蜂群（agent team）
+
+- **人格/规则文件 = 会话工作目录的 `AGENTS.md`**。DSH 会话 cwd 是 `/opt/data`，读 `/opt/data/AGENTS.md`（软链到 `workspace/08_System/AGENTS.md`），和 Hermes 主会话同一份，改它两边一起变。`<本机凭据文件>/feiyu-work/` 是空的，别以为那里有单独的 AGENTS.md；它也缺一份「自己的能力清单」，补能力说明就写进这份 AGENTS.md 或插件目录里再指向它。
+- **蜂群 = 内置 agent team 工具**，包名 `dsh-agent-team`（描述是共享 task DAG / subagent tree，位于 `@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-agent-team`）。DSH 会话里的工具名：`agent_teams_create`、`agent_teams_status`、`subagent`、`list_agents`、`wait_agent`、`send_message`。写能力说明或派活 prompt 时直接点名这些工具，否则它只会用 bash 一件件串着干。
+- 核实一次会话是否真用了蜂群：解压它的 `session.v4.jsonl.zstd`，数 `tool/call` 里的 `name`（出现 `agent_teams_create` / `subagent` 才算），看最后一条 `turn/end` 的 `reason.kind=completed` 判跑完没跑完（解压与判读细节见 delegated-work-supervision 技能的会话进度参考節）。
+
 ## 关键事实
 - 自检测得：dsh 0.2.2-rc.5 / Node v26.12.1，profile=headless，技能 57 项，provider=tokenhub(hy4-flash)，工作目录 /opt/data。自检脚本实测 RC=0、可接单。
 - Web 模式 `dsh web` 曾有一次启动失败（EADDRINUSE，2026-11-26 旧记录），但 2026-11-27 复核 `dsh web` 进程在跑、`/dsh/` 返回 401 认证门（活着）。

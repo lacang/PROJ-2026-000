@@ -59,6 +59,18 @@ bash install.sh        # 脚本在 skill 根，不在 scripts/ 下
 - 下载踩坑（单次超时、无断点续传、4GB+ 文件 md5 不是标准 md5、cookie 授权等）不在本文件重复，查 `cloud-drive-bulk-fetch` 的 `references/bdpan-cli.md`。
 - 授权续期：token 有有效期（whoami 显示剩余）；到期前要重新登录（设备码流程见 `cloud-drive-bulk-fetch`），归档系统需监控剩余天数并提前告警。
 
+## 原地改名（不重传、零流量）
+
+老文件要统一命名（如去掉实况视频的 `_HEVC`）时优先原地改名，别重下重传。
+
+- 百度：`bdpan rename <旧相对路径> <新文件名> --json --no-check-update`。旧路径相对 `/apps/bdpan`（如 `PhotoVault/2026/11/28/IMG_3693_QVpJU2Y_HEVC.MOV`），第二个参数只给新文件名不带目录；rc=0 后要 `ls` 复核新名在、旧名不在。
+- 夸克：官方 CLI 没有单文件改名参数，走批量：写一个 items 文件
+  ```json
+  {"schema_version":1,"items":[{"fid":"<刚 browse 目录拿的 fid>","old_name":"旧名","new_name":"新名"}]}
+  ```
+  `node scripts/quark-drive.cjs rename --batch-id <uuid hex[:16]> --items-file <该json> --session-input '<一句说明>' --session-id photovault`。返回里看 `data.result_status`（`SUCCESS`/`PARTIAL_SUCCESS`）与 `fail_count`/`unknown_count`；fid 会轮换，必须现 browse 现用；改完重列目录按名字复核。
+- 批量安全顺序：① 按目录列两云清单，新名已存在（冲突）或旧名不在（缺失）的行跳过并记清单；② 只处理双云都已 `verified` 的行；③ 一个夸克 batch 提交全部 fid，复核后再逐条改百度（夸克没成功的那行不动百度，保持两云同名）；④ 两边都确认后才改台账（`files.rel_path`、`files.filename` 写规范原名、两家 `cloud_copies.remote_path`）；⑤ 本地 staging 同名文件一并 mv 到新名，占位树才不会缺文件；⑥ 列目录清单时 `bdpan ls` 偶发返回空（限流/瞬时错误），空结果重试 2–3 次再判 missing，别凭空报一批假缺失；逐文件逐云复核「新名存在」才同步该行台账——一家失败另一家往往已改成功，补写该行别整行跳过。完整配方见 `naming-migration.md`。
+
 ## 双云对账语义
 
 - 上传成功 ≠ 可校验：先看接口能否回传 hash/md5；只能比 size 的只写 `verified_size`。

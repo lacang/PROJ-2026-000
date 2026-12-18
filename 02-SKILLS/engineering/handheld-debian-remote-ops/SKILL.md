@@ -33,6 +33,9 @@ metadata:
 - `raw.githubusercontent.com` 直连会超时（60s / 0 字节）。两可靠通道：给 curl 加 `--proxy http://127.0.0.1:7890`；或走 GitHub API contents 端点拿 `content` 的 base64 再解码。两条路取到同一哈希更稳。
 - 聊天窗口发来的附件**不等于仓库真包**。先 `sha256sum` 对比仓库的 SHA256SUMS，再看魔数 `od -A x -t x1z -N 8`（deb 必须是 `21 3c 61 72 63 68 3e` = `!<arch>`）。哈希不符或魔数乱码就是坏包：别装、别信"我核对过两份一致"，以仓库校验过的那份为准。
 - `dpkg-deb -I <file>` 能读出 `Package/Version/Architecture/Depends/Description` 才是有效 deb；`dpkg-deb -c` 看清落盘路径（二进制、桌面入口、文档、字体）再决定怎么验。
+- **几十 MB 级的 release 资产别在容器里下**：容器到 GitHub release 下载会断流（TLS `unexpected eof`、卡 0 字节、`-C -` 续传也只凑出残缺文件），白耗十分钟。直接在掌机上 `curl -sL -C - -o <file>` 下载（掌机网络到 GitHub 通，47MB 一次成功），拿 release 页标的 sha256 现场校验，再 `dpkg -i`。
+- **applaunch/Store 升级的前置与无头验收**：升级前 `dpkg --audit` 必须为空、`ps aux | grep -E 'apt|dpkg'` 无安装进程（有装一半的活时升级会留半配置包）；装完 `dpkg -l applaunch` 核版本、`dpkg --audit` 复核为空。商店功能不碰屏幕也能验：`/usr/share/APPLaunch/bin/M5CardputerZero-AppStore --sync`（期望 `SYNC 1 0 0 <N> Catalog synced`）→ `--summary`（期望 `META 1 <N> apps/1 registries`；`0 apps` = 目录没同步上）→ `--registries` / `--regions` 看镜像与区域。Store 只认 GitHub / CN 两个内置镜像，自动区域按**本地时区**选（时区 Etc/GMT-8 会选 GitHub），要 CN 镜像须在设置里显式选 CN。
+- **Store 空目录（`META 1 0 apps/0 registries`）+ 断言崩溃是旧 APPLaunch 的已知 bug，处置是升到 ≥0.6.110 的 launcher deb，不是在设置里反复切镜像**：旧版用 libhv async 客户端，自动区域在同步成功前就被保存，于是保存的镜像与磁盘缓存对不上 → 摘要空、随即网络请求触发 libhv 事件环断言。新包在 `CardputerZero/launcher` 仓库的 `launcher-v<版本>` release 里，资产名形如 `applaunch_<版本>-m5stack1_arm64.deb`；在设备上直接下、sha256 比对、`sudo -n dpkg -i`。升级后首次 `--sync` 会重拉目录，同步完再 `--summary` 看 app 数；旧版自定义 registry URL 全部失效。
 
 ## 传文件必校验（实测踩坑）
 - scp 大文件走 WiFi 会**静默断流**：183M 的包只收到约 176M，scp 进程已退出、无报错，文件却是残缺的。别信退出码。

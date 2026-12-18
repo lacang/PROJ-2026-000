@@ -54,6 +54,24 @@ final = r.geturl()   # https://www.xiaohongshu.com/discovery/item/<note_id>?...&
 - 简介里提到的项目/产品/账号，用 `web_search` 去官网 + GitHub 核实本体再落笔，别照抄营销话。
 - 双落盘：台账写链接条目；若项目是工具/硬件/开源项目，去 `工具线索速查册.md` 对应分类加一行，标“已核实（官网+GitHub）”并回链台账条目号。
 
+**主页资料靠 tikhub 用户接口（已验证可用）**：`GET /api/v1/xiaohongshu/web_v3/fetch_user_info?user_id=<id>` 的 `data.basic_info` 给昵称、`red_id`（小红书号）、IP 属地、简介；`data.posted/liked/collected` 给作品数。`GET /api/v1/xiaohongshu/app_v2/get_user_info?user_id=<id>` 另给精确粉丝数、获赞与收藏总数，以及 `college_info`（如 `college_name`）。user_id 就在主页 URL `/user/profile/<id>` 里；裸 HTML 只有昵称和简介，不含笔记列表。
+
+- **笔记列表接口整段 400 不是死路，别掉头去问用户要线索。** `app_v2/get_user_posted_notes`、`search_notes`、`pgy/get_blogger_notes_v2` 可能全返 HTTP 400（不扣费）或“查询未命中”——同一参数试 2–3 次一样就停手，**改走「代理 + 移动 UA 抓主页 HTML 解析 `__INITIAL_STATE__`」**，别回用户「给我一条笔记链接」：他会直接骂“想办法啊”。
+
+## 主页笔记清单：代理 + 移动 UA 抓 SSR（绕过 IP at risk，免登录）
+
+1. 本地 mihomo 代理 `http://127.0.0.1:7890` 可用（`/opt/data/apps/mihomo/config.yaml`），直连或浏览器默认出口都会落 `IP at risk`，加 `--proxy` 即通。
+2. 移动 UA + 代理抓主页 URL：
+```bash
+curl -sL -m 30 --proxy http://127.0.0.1:7890 \
+  -A "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1" \
+  "https://www.xiaohongshu.com/user/profile/<user_id>?xsec_token=<token>&xsec_source=app_share" -o prof.html
+```
+3. 解析 `window.__INITIAL_STATE__`：正则 `r'window\.__INITIAL_STATE__\s*=\s*(\{.*?\})\s*</script>'` 取出，先 `.replace('undefined','null')` 再 `json.loads`（否则报 JSONDecodeError）；`d['profile']['noteData']` 是笔记数组，字段 `id/type/title/likes/collects/comments/cover`。
+4. SSR 首屏只给约 8 条笔记（演示过的账号 80 篇也只给 8 条），不登录拿不到后续分页（web 的 `api/sns/web/v1/user_posted` 要 `x-s` 签名，裸调返 500）。**8 条标题已足够判断「他卖什么」**：把标题按关键词归一成产品线（书画高清/书法/雕塑/教学/某画家全集），去官方源自查；剩余笔记不是必需项，不要为此卡住。
+5. 单篇详情页 `https://www.xiaohongshu.com/explore/<note_id>` 同一条代理 + 移动 UA 路径也能抓，落盘后看 `<title>`/`meta description` 判内容。
+6. 用户名、小红书号、IP 属地、简介、学院标签来自 `web_v3/fetch_user_info` 的 `data.basic_info`；内容本身以 SSR 的 noteData 标题为准。
+
 ## 抖音短链两个坑（已固化进脚本）
 
 1. 抖音视频用 `app/v3/fetch_one_video_by_share_url?share_url=`，不是 `fetch_video_detail`（后者 404）。

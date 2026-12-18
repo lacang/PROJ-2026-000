@@ -81,6 +81,18 @@ data.aweme_detail:
 
 **评论区观点是网友说法、不是核实过的事实。** 评论里点名的项目/公司/投资关系，照实记录为"评论提及、未外部核实"，不要当成结论往外说。
 
+## 关键词搜视频（POST）
+
+```
+POST /api/v1/douyin/search/fetch_video_search_v2
+body: {"keyword":"短视频运营","cursor":0,"sort_type":"0","publish_time":"0","filter_duration":"0"}
+```
+
+- `sort_type`：0 综合 / 1 最多点赞 / 2 最新；`publish_time`：0 不限 / 7 最近一周 / 180 最近半年；`filter_duration`：0 不限 / 0-1 一分钟内 / 1-5 / 5-10000。
+- 结果**不在 `data.data` 里**，也不在 `data.business_data[0]` 本身：每项在 `data.business_data[i].data.aweme_info`。字段同 `fetch_one_video` 的 `aweme_detail`（`aweme_id / desc / item_title / statistics / author.follower_count / duration / create_time`）。扫错层级会以为「没返回数据」。
+- **带版本号的 `fetch_video_search_v5` 用同样的 keyword 也会 400**（它要 offset/page/search_id/backtrace 一整套翻页游标，首轮空串也未必过）；不带版本号的 `fetch_video_search` / `fetch_general_search` 是 404。v2 最省事，翻页用 `cursor`（第二页起常 400 就只取首面，一页够凑初始样本）。
+- 搜索结果页每个关键词约 8 条，多条关键词去重后几十条就能看开头文案规律。
+
 ## 作者作品（GET）
 
 `GET /api/v1/douyin/web/fetch_user_post_videos?sec_user_id=<from detail>&max_cursor=0&count=20`
@@ -148,6 +160,8 @@ GET /api/v1/douyin/app/v3/fetch_one_video_by_share_url?share_url=<urlencode 后�
 **坑：第一条 `url_list` 常常下到坏流，换后面几条。** 实测有的视频 `url_list[0]`（CDN 主节点）下载字节数看着正常，但 `ffprobe` 报流是 `unknown,video`、`ffmpeg` 抽帧直接 `Decoding requested, but no decoder found for: none`、一张图都出不来——不是视频坏了，是那个 CDN 节点吐的流损坏。**遍历 `url_list` 里剩余地址（不同哈希前缀 = 不同节点）逐个试**，换一条往往就是正常的 `hevc,video` 或 `h264`，抽帧立刻成功。别在第一条失败时就判“视频解析不了”。另：HEVC 流本身 ffmpeg 能抽帧，别看到 `hevc` 就以为不能用；要警惕的是 `unknown`。判断顺序：`ffprobe -show_entries stream=codec_name,codec_type` → 有 `unknown` 就换地址 → 能抽一帧再批量抽 12/16 帧拼图。
 
 **浏览器只用来确认“这是谁”。** 短链在浏览器里跳过去后立刻取 `document.body` 是 null（SSR 还没挂载），等 5–8 秒改取 `document.documentElement.innerText`，能从文本里读到昵称、粉丝、获赞、作品数、抖音号、IP 属地。拿到 `sec_uid` 后仍走 API 取结构化作品数据，不要靠滚页面凑数。
+
+**大肥鱼容器实测补充（2026-12-18）**：`feiyu-start.sh douyin comments` 直接跑会 `ModuleNotFoundError: No module named 'patchright'`，要加 `PYTHONPATH=<本机凭据文件>/lib/python3.14/site-packages`；就算加上，带登录态打开抖音视频页也会卡在「加载中」/导航超时、评论读到 0 条。别在浏览器上磨，直接走 TikHub `web/fetch_one_video` + `web/fetch_video_comments`（带浏览器 UA，curl `-o` 落盘再解析），文案、统计、热评一次齐。
 
 ## 平台覆盖（同一套 key）
 

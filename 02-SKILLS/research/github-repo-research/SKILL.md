@@ -60,6 +60,13 @@ curl -sL 'https://raw.githubusercontent.com/<owner>/<repo>/HEAD/<path>' -o out.t
 
 列目录：`https://api.github.com/repos/<owner>/<repo>/contents/<path>`（同样 `-o` 落盘）。
 
+**github.com 被墙/代理不稳时（clone 报 GnuTLS handshake failed），走 gh-proxy 前缀**：
+
+- 源码 tarball：`https://gh-proxy.com/https://github.com/<owner>/<repo>/archive/refs/heads/main.tar.gz`，下完 `tar xzf ... --strip-components=1 -C <dir>`。
+- release 大文件同样加前缀；单次常在中途被掐，**用循环 `curl -sL -C - --retry 3 -m 900 -o <file>` 续传到预期字节数（对比 GitHub API 的 `assets[].size`）再解压**，不要第一次失败就换源或判不可用。
+- 本机国内镜像可替代通用发行包：Adoptium JDK 走 `https://mirrors.tuna.tsinghua.edu.cn/Adoptium/<major>/jdk/x64/linux/`（直连 200）。
+- `api.github.com` 若间歇 000，README/单文件仍可走 `raw.githubusercontent.com` 经 `http://127.0.0.1:7890`。
+
 ## 三、验号：名字重合率高得离谱
 
 搜 `kink` 命中的是 Python 依赖注入容器和 Kubernetes CLI；搜 `bdsm` 命中的是 Bash 数据库管理器和 Bootstrap 条纹生成器。**按名字判断相关性一律无效**，必须看 description 和 README 才能确认。

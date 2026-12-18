@@ -75,7 +75,7 @@ for a in api.photos.all:        # 迭代 PhotoAsset
 
 ## 增量 / 去重 / 命名
 
-- `--file-match-policy {name-size-dedup-with-suffix,name-id7}`：默认前者按名字+大小去重。**归档系统用 `name-id7`**，是资产身份的锚点：id7 = `base64.b64encode(asset_id.encode())[:7]`（`pyicloud_ipd/services/photos.py` 的 `apply_file_match_policy`）。落盘名 = `<stem>_<id7><ext>`；icouldpd 会给无扩展名的资产补上扩展名（台账 `filename` 没 `.PNG`、落盘有）；Live 视频是 `<stem>_<id7>_HEVC.MOV`（id7 插在 `_HEVC` 前）；也可能带 `_<大小>` 去重后缀。
+- `--file-match-policy {name-size-dedup-with-suffix,name-id7}`：默认前者按名字+大小去重。**归档系统用 `name-id7`**，是资产身份的锚点：id7 = `base64.b64encode(asset_id.encode())[:7]`（`pyicloud_ipd/services/photos.py` 的 `apply_file_match_policy`）。落盘名 = `<stem>_<id7><ext>`；icouldpd 会给无扩展名的资产补上扩展名（台账 `filename` 没 `.PNG`、落盘有）；Live 视频是 `<stem>_<id7>_HEVC.MOV`（id7 插在 `_HEVC` 前，仅原件为 HEIC 时如此；JPG 实况的 MOV 是 `<stem>_<id7>.MOV`）；也可能带 `_<大小>` 去重后缀。**归档系统配 `--live-photo-mov-filename-policy original`**：视频与原图同 stem（`<stem>_<id7>.MOV`，无 `_HEVC`），与苹果原样一致；默认 `suffix` 的 `_HEVC` 只给 HEIC 实况视频加，两种命名并存会让按文件名猜角色的匹配出错。
 - **下载文件 ↔ 台账对账**：先按 `rel_path` 查；查不到就按 id7 反查 —— 文件名用 `^(?P<base>.+)_(?P<id7>[A-Za-z0-9+/]{7})(?P<rest>(_[A-Za-z]+)?\.[^.]+)$` 拆出 id7 与 base，`SELECT ... FROM files WHERE filename LIKE base||'%'` 候选中比 `base64(asset_id)[:7] == id7` 且去扩展名后相等；带 `_HEVC` 的取 `role='live_mov'` 那一行。**别只做 `filename` 精确匹配**：对不上会 `ensure_file` 造出 `unknown-<id7>:original` 孤儿行，pending 永不清零、同一文件还会被再传一遍。若已造出孤儿行：对每个孤儿行找到原行 → 删原行的 pending `cloud_copies` → 把孤儿行的 `cloud_copies` 改挂原行 → 把 `rel_path/size_bytes/sha256/local_state` 拷回原行 → 删孤儿行。
 - `--only-print-filenames`：只列出「尚未下载」的文件，不下载不删。用来做待下载预告和统计。
 - `--folder-structure {#:%Y/%m/%d,none}`：默认按年月日分目录；缓存太碎可改 `none`（改前确认占位树路径规则一致，否则 skip-existing 全失效）。
