@@ -114,13 +114,35 @@ Tailscale 生成 auth key 的实测要点：
 
 **用户授权代登时的三条纪律**：① 密码从本地凭据库（如 `<本机凭据文件>.md`）内部读取，不打印、不写日志、不回显；② **只试一次**——错误密码返回「账号不存在或密码错误」，换密码重试有账号锁定风险，绝在同一登录页循环试多个密码；③ 凭据库里的密码是**平台专属**的，同一邮箱在 A 平台的密码基本不适用于 B 平台，别拿别处密码硬试。试一次失败就如实报「没有这个平台的凭据」，请用户本人登或补录；用户坚持「凭据在你那」时，先核实凭据库是否真有该平台条目，没有就照直说，不要用别的平台密码硬凑。
 
-**会话型登录被踢回登录页时别在登录方式上试错**：不要进「找回账号 / 忘记密码 / 重置密码」流程——用户没授权改密码就绝不动。直接截二维码发用户本人扫。截二维码用 `Page.captureScreenshot`，dpr=2 屏幕上图是 DOM 尺寸的 2 倍（截图 2504px 宽 / 视口 1252px 宽），DOM 里二维码的 rect 坐标要 ×2 才是截图像素坐标，按 1× 裁会裁偏；裁完交给 vision 确认四角齐全再发。腾讯云扫码成功后会跳「关注公众号」绑定页，点「跳过，以后设置」才进费用中心；余额在 `console.cloud.tencent.com/expense/overview` 读（可用余额 / 现金 / 赠送金 / 欠费 / 冻结）。
+**会话型登录被踢回登录页时别在登录方式上试错**：不要进「找回账号 / 忘记密码 / 重置密码」流程——用户没授权改密码就绝不动。直接截二维码发用户本人扫。截二维码用 `Page.captureScreenshot`，dpr=2 屏幕上图是 DOM 尺寸的 2 倍（截图 2504px 宽 / 视口 1252px 宽），DOM 里二维码的 rect 坐标要 ×2 才是截图像素坐标，按 1× 裁会裁偏；裁完交给 vision 确认四角齐全再发。
+
+**微信登录二维码在跨域 iframe 里时，按父页面 rect 截图裁**：`open.weixin.qq.com/connect/qrconnect` 这类 iframe 常是 OOPIF，`Page.getFrameTree` 只列顶层帧、在它里面也读不到 `contentDocument`；此时在**父页面**取 iframe 元素的 `getBoundingClientRect()`，先 `scrollIntoView({block:'center'})`（二维码常在首屏下方，不滚截不到）再 `Page.captureScreenshot` 拍整页，按该 rect 乘 dpr 用 PIL 裁出并放大 2–3 倍，交 vision 确认三个定位角都在再发。发整页不裁、或按猜的坐标裁，用户扫的是一张废图。腾讯云扫码成功后会跳「关注公众号」绑定页，点「跳过，以后设置」才进费用中心；余额在 `console.cloud.tencent.com/expense/overview` 读（可用余额 / 现金 / 赠送金 / 欠费 / 冻结）。
 
 发码前一句「接下来这条是 X 的验证码」，**一次只发一家**。几家短信同时到手机，用户分不清码对应哪家，回一句「全部」就卡死了。
 
 ## 登录后确认
 
 读 `location.href` 和正文开头：还停在 `/login`、或正文是「扫码登录」「请输入验证码」，就是没进去。控制台登录成功的判据是 URL 离开登录域并且正文出现业务名词（「可用余额」「账单」「订阅」）。
+
+**扫码登录三条（2026-12-17 夸克踩过）**：① 出码前先确认承载登录的那个浏览器进程是独立的、能活过这次扫码——共用会话一重启登录态就丢，白扫；② 用户说「好了」也要自己读登录态验证，没登进去就直说「没登上，换新码」，不能因为他说好了就当成功（那晚连问「登上了吧 / 上去了吗」三次）；③ 同一张码失效就立刻补新码，别让用户对着一张废码反复扫。
+
+**要扫码就用自建常驻 Chromium，别用 harness 内置浏览器**：`browser_exec` 的浏览器受 `<本机凭据文件>` 里 `BROWSER_SESSION_TIMEOUT=300` / `BROWSER_INACTIVITY_TIMEOUT=120` 管，闲置两分钟就连进程一起收走，下次调用是新实例——用户扫完码回来 `location.href` 已经回到 `about:blank`，登录态没了（夸克、腾讯云都白扫过）。自己的做法：
+- `chrome --headless=new --no-sandbox --disable-dev-shm-usage --remote-debugging-port=9334 --user-data-dir=/opt/data/cache/chrome-<站点> --window-size=1280,1200`，用 `subprocess.Popen(..., start_new_session=True, stdout=log, stderr=log)` 起，脱离会话常驻；cookie 落在 user-data-dir，扫码成功后进程和登录态都还在。
+- CDP 客户端里端口常是模块级常量（如 `qcdp.BASE = 'http://127.0.0.1:9333'`），换端口要先改它；出码后把该 tab 的 `webSocketDebuggerUrl` 写进文件，用户回「好了/看看」时直接 attach 复查，别重开标签重登。
+- 登录页默认不一定停在微信扫码页签：先 `[...document.querySelectorAll('a,div,span,li,button')].filter(e=>e.innerText.trim()==='微信登录').pop().click()`，等 3–5 秒再找 `iframe[src*="open.weixin.qq.com"]`，取它 `getBoundingClientRect()` 后 `Page.captureScreenshot` 整页、PIL 按 rect 裁并放大 3 倍。
+
+## 控制台只读取数：复用页面自己的 capi 接口
+
+云控制台（腾讯云等）页面上的图、表都是页面 JS 调自家接口拉的。不想点 UI 一个个翻，就在**已登录的那个 tab 里** `fetch` 同一接口带 cookie 回数据，比模拟点击稳、也快：
+
+- 先抓真实请求：`Network.enable` → `Page.reload` → 用 `ws.settimeout(2)` 在循环里 `ws.recv()` 十几秒，收 `Network.requestWillBeSent` 里 `cmd=` / `action=` 的 URL 和 `postData`。控制台接口形如 `console.cloud.tencent.com/cgi/capi?cmd=<Cmd>&action=delegate&serviceType=<svc>&...&csrfCode=<页面会话里的码>`，POST JSON 体里是 `{serviceType, cmd, regionId, data:{Action 参数}}`；`csrfCode`/`uin` 从抓到的 URL 里照抄即可。
+- `Runtime.evaluate` 发 `async` IIFE + `awaitPromise`，`credentials:'include'`；返回的 `DataPoints` 之类常是**二次编码的 JSON 字符串**，JS 里 `JSON.parse` 后再 `JSON.stringify` 回来，Python 再 `json.loads` 一次，别把字符串当对象用。
+- **Period 语义先验证再积分**：腾讯云监控 `Period=60` 返回周期内均值，`Period=300/3600` 返回周期内**最大值**——把小时点当均值积分会把流量放大近 10 倍（实测同一小时 60s 点均值 21.35 Mbps，`Period=3600` 返回的 119.03 恰等于该小时分钟点的最大值）。要均值就逐日 `Period=60` 取点再平均：`GB = mean(Points) × 86400 ÷ 8 ÷ 1024`。`null` 点单独计数别当 0 混进均值；实例开通前全是 `null`，不是 0。
+- **云监控比主机计数器高约 2 倍**：同一时间段，60s 均值积分比主机 `sar -n DEV` / `/proc/net/dev` 高 2.0–2.4 倍（跨多日稳定复现）。报数字时两个口径都列，以主机计数器为准；差值原因现有数据判不了就标未知，不要硬编解释。
+- 账单明细接口分页有页数上限（每页 1000 条，目标行可能在第 2 页），按 `businessCode` 过滤后算清「该产品本月只有哪几行」，才能下「没有超额/流量费」这种结论。
+- 只读：只发查询类 cmd，不点任何保存/新建/续费；查完把结论和口径（时间范围、换算方式）写给用户。
+
+腾讯云轻量服务器的具体接口、指标名和账单字段见 `references/tencent-cloud-console.md`。
 
 ## 安全边界
 
@@ -135,3 +157,5 @@ Tailscale 生成 auth key 的实测要点：
 - `references/humanized-cdp-ops.md`：用户要「每天做但别像机器」时的随机时刻调度 + CDP 拟人鼠标轨迹，及用户明确授权代登的处理。
 - `scripts/cdp_form.py`：三击清空 + 逐字符输入 + 安全点击 + 网络抓包判死，直接复用别手写。它在技能目录、不在 `/opt/data/scripts`；`import cdp_form` 前把技能 scripts 目录加入 `sys.path` 或拷到与 `cdp.py` 同目录，否则 ModuleNotFoundError。
 - `references/cookie-export-via-cdp.md`：要给本地应用喂 `cookies.txt` 且浏览器已登录时，走 CDP `Storage.getCookies` 导出 Netscape 格式，绕开钥匙串弹框。
+- `references/tencent-cloud-console.md`：腾讯云轻量（Lighthouse）控制台只读取数——监控 DescribeMonitorData 指标与换算、账单 resourcebillv2 明细字段、实例 ID 从元数据取。
+- 拿到流量数字后的归因 / 监控误差核查流程：`server-traffic-attribution`

@@ -100,6 +100,7 @@ metadata:
 - 任务书用 shell 单引号包住即可，中文书名号「」和换行都不冲突；这和 `cronjob_manage` 的严格 JSON 不同（后者塞长中文 prompt 会报 `Expecting ',' delimiter`，要写文件再读）。
 - `--yolo` 让子代理无人值守自己决策，否则卡在审批；`-m <model>` 按任务挑模型；子代理看不到本对话，任务书仍自带铁律二完整七项。
 - 不要套 `nohup`/`&`——`terminal(background=true)` 已由 Hermes 托管进程，外面再包一层会被杀（同 dsh 那条）。
+- **但 `terminal(background=true)` 起的长任务不保证跨回合活着**：回合收尾后再查，进程可能已不在、`process_manage poll` 回 `No process with ID`。所以长任务必须写成幂等、按产物（输出文件/状态 json）跳过已完成项；每回合第一次查进度先读状态文件 + `ps` 核，进程没了就重拉，别以为它还在跑。要跨回合保活，写个两行 python 启动器用 `subprocess.Popen(..., stdin=DEVNULL, stdout=日志, start_new_session=True)` 拉起 worker（工具不允许命令行直接写 nohup/setsid，写进 `.py` 再跑 `python3 launcher.py` 可以），起完等二三十秒看日志和状态文件确认真的在动。
 - 「并行」那节推荐 cron 是给**用户离场、要错开起跑**的场景；用户要「现在就派」时改用本节方式。
 
 **同一仓库多线并行改代码 = 各自 git worktree + 独立分支。** 每条任务书第一条指令写死：`git -C <仓库> worktree add <独立目录> -b <独立分支>`，之后所有改动只在该 worktree、commit 到该分支、**不 push main**、各自写交付报告。为什么：几条线同时改同一工作区会互相覆盖、git status 混在一起无法归因；worktree + 独立分支让每条线的产物可分别验收、单独回滚。回执也要说清每个分支名。

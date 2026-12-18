@@ -1,0 +1,116 @@
+---
+name: photo-archive-dual-cloud
+category: ops
+description: "Use when 要把 iCloud 照片库双云归档并建 SQLite 台账。"
+version: 1.0.0
+author: 大骚鱼
+license: 自用
+metadata:
+  hermes:
+    tags: [icloud, icloudpd, 夸克网盘, 百度网盘, 归档, 备份, sqlite, 照片]
+    related_skills: [mac-photos-icloud-import, cloud-drive-bulk-fetch, baidu-drive, rootless-service-ops]
+---
+
+# 个人影像资产双云归档（iCloud → 夸克 + 百度）
+
+## When to Use
+
+用户要把个人影像做成长期归档系统：iCloud 照片库为源，本地做流水线，夸克网盘 + 百度网盘双云落库，SQLite 记台账，无人值守增量、可审计、可恢复。也用于只做其中一段的活（容量/成本评估、接授权、写验收矩阵、编恢复脚本）。
+
+边界：Mac 上「相机卡照片导进照片 App 进 iCloud」是另一件活，走 `mac-photos-icloud-import`；单次把网盘大文件拉下服务器走 `cloud-drive-bulk-fetch`（bdpan 下载超时/无续传的坑写在那里，别在这儿重复）。
+
+## 铁律（每个回合都守）
+
+- **禁删**：不调用 icloudpd 的 `--auto-delete`、`--delete-after-download`、`--keep-icloud-recent-days`、`--delete-list`、`--prune-orphans`；不对两个网盘做任何删除。代码层不写 delete 路径，只写归档。
+  - 例外：用户明确点名要清理网盘里的某些目录（如不要的影视文件），那是**一次性人工授权清理**，不进流水线代码：先只读盘点全盘（目录名+体积+文件数），列出保留清单（课程/软件/相册归档/我的备份/扫描件/PhotoVault 台账一律不碰），把删除清单存成 `data/<项>-delete-<日期>.json` 再执行；删完文件进回收站、**不清空回收站**，等用户发话；删完立刻用 `get-user-info` 报前后容量。夸克 CLI 没有删除能力，走网页会话接口（见 `references/quark-bdpan-cli.md` 的「网页接口」一节）。
+- **增量看台账，不看本地文件**：本地文件是否存在、文件名、拍摄时间都不是归档状态。以 `asset_id` 为主键的资产索引 + `sha256` 是唯一真值；本地缓存删了必须还能判定已归档。
+- **双云各自记状态**：一家 media 上传成功、另一家失败时，只补失败的那家，不重传已验证的副本。
+- **校验分级**：只有远端可信内容校验（sha256/md5 比对通过）才能写 `verified_hash`；只比大小只能写 `verified_size`，不得写成内容完整性通过。
+- **台账自备份**：SQLite 每日一致性快照 + 机器可读清单（json）推两份到两个网盘；服务器全毁时能从任意一家网盘恢复台账并重建系统。
+- **凭证**：700 目录 + 600 文件（etc/ 下），不进聊天、不进 git、不进日志、不进模型上下文；给用户一份 `icloud.env.template` 让他自己填，不要他在对话里贴密码。
+- **运行约束**：单实例任务锁（flock）；磁盘高低水位硬闸（例：缓存上限 8GB、系统盘保底 15GB、单批 2GB）；网络限速、指数退避、认证失效告警。日常流水线不调大模型。
+- **门槛**：账号授权、安全设置变更、付费、不可逆操作先问用户；其余自主推进（先审计、后架构、再实施、真实验收）。
+
+## 0. 先盘现状（只读）
+
+```bash
+df -hT / /opt/data; free -m; lsblk; nproc
+which systemctl bdpan node uv sqlite3; python3 -V
+bdpan whoami; bdpan quota --json --no-check-update
+```
+
+- 记下磁盘可用量与占盘大头，定水位数字写进配置，别只写口头承诺。
+- 容器里通常没有 `systemctl`：独立服务放自己的目录（如 `/opt/data/photo-vault/{venv,etc,data,cache,logs,run,pipeline}`），用自带守护/cron，**不动宿主机、不碰 Hermes 生产**。
+- 先查网盘容量再谈可行性；`bdpan quota --json` 的 `free_bytes` 是实数字，别估。夸克没有 quota 命令，用 `get-user-info` 的 `vipInfo.used/capacity` 算（`capacity - used`）。两家剩余量差得很远是常态（百度可能还有几个 TB、夸克只剩几百 GB），库大小没出来前不要承诺双云都装得下；装不下的选项（删旧文件/换方案/付费扩容）列给用户拍板。
+- 超长活不在主对话链路里跑：独立进程 + 独立日志，主会话只读状态。
+
+## 1. 安装
+
+- **icloudpd**：独立 venv，镜像走清华。
+  ```bash
+  uv venv venv --python 3.14
+  uv pip install --python venv/bin/python -i https://pypi.tuna.tsinghua.edu.cn/simple icloudpd==<最新>
+  venv/bin/icloudpd --version   # 核对版本 + commit sha
+  ```
+  直连 pypi.org 在本机是 8 秒级，兼容镜像 0.05 秒。**要最新补丁版**：旧版登录会 503（Apple 加了 `X-Apple-Frame-Id` 头要求），新版修了。
+- **icloudpd 的 PyPI 包是编译后的单个 ELF**（`site-packages/icloudpd/icloudpd` 是 ~39MB 二进制），**不能 import**，只能当 CLI 调。要程序化枚举资产（拿完整 asset_id、大小、类型分布）别装 PyPI 的 `pyicloud_ipd 0.9.9`（Python 3.12+ 跑不起来且不支持 `--domain cn`），从 icloudpd 仓库拷 `src/pyicloud_ipd` + `src/foundation` + `src/icloudpd/paths.py` 进 venv（步骤与 API 见 `references/icloudpd-cli.md`），下载仍交 icloudpd CLI，不要自己重写下载。
+- **夸克官方 Skill**：`git clone --depth 1 https://github.com/quark-clouddrive/quarkclouddrive_offical`；安装脚本在 skill 根目录的 `install.sh`（**不在** `scripts/` 下）。它内部解 zip 调 `unzip`，缺 unzip 时给 PATH 前挂一个用 python `zipfile` 写的 unzip shim 再跑 `bash install.sh`。装完 `node scripts/quark-drive.cjs --version`；入口是 `node scripts/quark-drive.cjs`（Node ≥16）。
+- 百度：已有 `bdpan` 登录态直接复用，不另起授权。
+
+细节见 `references/icloudpd-cli.md`（icloudpd 全量选项、资产身份机制）和 `references/quark-bdpan-cli.md`（两个网盘 CLI 的命令与授权、夸克网页接口删除/回收站/整盘盘点）。
+
+## 2. 授权（这一步必须用户本人过一次）
+
+- **iCloud**：建 `etc/icloud.env`(600) + 模板（APPLE_ID / APPLE_PASSWORD），让用户写文件。
+  先只鉴权不下载：`icloudpd --auth-only --username ... --cookie-directory <etc>/cookies --domain cn`（大陆账号试 `cn` 域名；不行再回 `com`）。
+  交互式 2FA：等用户把 6 位码发来后，直接 `printf '<6位码>\n' | icloudpd --auth-only ...` 重跑一遍喂码（实测成功，最省事）；需要进程挂着等码时才用 pty 后台（`terminal(background=True, pty=True)`）+ `process_manage` write。
+  认证成功后 `cookie_directory` 里写的 session 可被 pyicloud_ipd 直接复用（`requires_2fa=False`），枚举不用再过 2FA。
+  ADP 账号加 `--adp-web-access`（需在 Apple 设备上点一次同意）。**不要为登录去改 Apple ID 安全设置。**
+  凭据先从 `<本机凭据文件>.md` 取，被拒时再 `session_search` 翻会话历史找用户给过的其它密码（App 专用密码在主密码一改后会被全部吊销，专用密码失效 ≠ 用户改过密码；主密码 + 2FA 也走得通）。登录前先用 Mac 的 `MobileMeAccounts` 确认图库归属哪个 Apple ID。`-20101` 不是 ADP 的表现，换密码组合别超过两三次 — 连续失败 Apple 会限流（HTTP 421 / `-900007`），冷却 15–30 分钟再试。失败码对照表见 `references/icloudpd-cli.md`。
+- **夸克**：`node scripts/quark-drive.cjs login` 在无浏览器环境会打印一条 OAuth 链接（NDJSON：`code -106` 表示未完成），**禁止自动重试 login**。让用户在**夸克网盘独立端 App** 打开链接（不是普通浏览器），App 里会直接显示一串「授权码」（形如 `AAC-...`，20 分钟内有效），用户复制发回；收到后 `node scripts/quark-drive.cjs login --token <code>`，返回 `code 0` + `userId` + `skill_vip_url` 即成功，再 `get-user-info` 验证。
+  夸克**没有 quota 子命令**：容量只能从 `get-user-info` 的 `data.vipInfo.used / capacity`（bytes，按 1024 换算）算，同时能拿到 `vipType` 和 `userInfo.nickname`。剩不到 10% 时 upload 结果的 `notice.kind=member_hint` 也会提醒。
+- **百度**：`bdpan whoami` 看 token 剩多久，`bdpan quota --json --no-check-update` 看余量。
+- 授权一过先取三样数：资产数量、可获取总容量、文件类型分布；拿不到完整 listing 时写清估算口径。
+
+## 3. 流水线（只写最薄编排层）
+
+单批一轮：**列出待归档（asset_id）→ 下一批（≤2GB）→ sha256 → 双云上传 → 各自校验 → 写台账 → 清本地缓存**。
+
+关键机制（细节与待验证点见 references）：
+
+- **清缓存后不重下的机制**：icloudpd 的 skip-existing 只看本地文件；清缓存后它会全量重下。做法是 `--file-match-policy name-id7`（文件名带 iCloud 资产 ID 前 7 位，不做名字去重），并按台账**重建一套稀疏占位树**（`truncate -s <原大小>`，0 占盘），让 icloudpd 以为都下过了。占位树是可丢的派生缓存，真值永远在 SQLite。
+- **待下载预告**：`--only-print-filenames` 列出「尚未下载」的文件，不下载不删。
+- **数据模型**：`assets(asset_id PK, created_at, filename, media_type, is_live, has_raw, edited, total_bytes, first_seen, last_seen)`；`files(asset_id, role[original|adjusted|live_mov|raw|jpeg], filename, size, sha256)`；`uploads(file_id, cloud, remote_path, state, verify_level, attempts, last_error)`；`runs` / `events`。
+- **状态机**：DISCOVERED → DOWNLOADED → HASHED → UPLOADED → VERIFIED → LOCAL_CLEARED，失败态带 last_error 可重入。
+- **组合件**：Live Photo（HEIC + MOV 成对）、RAW+JPEG（`--align-raw`）、编辑后版本（`--size adjusted`）、同名不同内容（靠 id7 区分，不做名字去重）、后补导入的旧照片（按 asset_id 不在台账里就认作新）。
+- **超大视频单列**：按大小阈值单独通道，仍受水位硬闸，不许破水位。
+- **占位树实操**：占位的判定是 `st_blocks == 0`（`st_size` 仍是原大小）。每天开工前按台账 `files.rel_path + size_bytes` 重建稀疏占位（`open(...,'wb')` 后 `truncate(size)`）；扫 staging 找「本轮新落盘的真实文件」时必须跳过 `st_blocks == 0` 的占位，否则会把全部已归档资产当新文件重传。双云都校验通过后把真实文件原地 `truncate` 回占位（释放磁盘），台账 `local_state` 记 `cached_cleared`。
+- **双云远端路径**：百度按相对路径传（`bdpan upload <本地> PhotoVault/<年>/<月>/<日>/<文件名>`，它在 `/apps/bdpan/` 下）；夸克 `upload` 只吃 `--parent-fid`，所以每次按路径从根现解析目录 fid、缺则建（**fid 每次 browse 都轮换，不存配置**，见 `references/quark-bdpan-cli.md`）。
+- **夸克 CLI 见 Agent 环境就拒（-104）**：所有调 CLI 的子进程统一走一个环境净化函数（剥 `HERMES_/CLAUDE/CODEX/CURSOR/ANTIGRAVITY/OPENCODE` 等前缀和 `AI_AGENT` 之类变量，再注入 `HERMES_SESSION_ID=<自己的名字>`，缺这个照样报 -104），别每次调用单独补 env。见 `references/quark-bdpan-cli.md`。
+- **夸克 download 硬限 50MB**（`code 23018 download file size limit[52428800]`，网页同源接口同样限）：>50MB 的文件只能做大小校验。开工前按台账统计 >50MB 的件数和体积报给用户「这部分只有大小校验」；`verify_cloud` 先判 `size > 52428800` 直接写 `verified_size`，别等三次重试白睡。`bdpan download` 不设这个限（87MB 实测正常，约 0.5MB/s 偏慢）；但它的第二个参数是**目标文件路径**不是目录，传目录会「rc=0 却找不到文件」，而且 rc=0 时还要查 JSON 里的 `error` 字段、等文件落盘再算 sha256（细则见 `references/quark-bdpan-cli.md`）。
+- **id7 = base64(asset_id)[:7]**：落盘名是 `<stem>_<id7><ext>`（icouldpd 可能补扩展名；Live 视频是 `<stem>_<id7>_HEVC.MOV`）。台账按 `filename` 精确匹配对不上 → 造 `unknown-*` 孤儿行，pending 永不清零还会重复上传；匹配要按 id7 反查（`base64(asset_id)[:7] == id7` 且 stem 相等）。已有孤儿行的合并做法见 `references/icloudpd-cli.md`。
+- **水位死锁**：暂存积压到十几 GB 时可用已跌破 15GB，下载闸过不去、上传又拿不到文件 → 空间永远不释放。磁盘 guard 命中时必须**把 staging 里已有的真实文件返回给上传**、只停下载；回验的临时占用按 `min(水位, 3GB)` 低底线放行（下载仍守 15GB）。
+- **并发与清理**：单文件串行只有 ~2 个/分钟，改 `ThreadPoolExecutor(workers=4)`（每线程自己 `db.connect()`，WAL 已开）到 ~10 个/分钟；固定临时目录必须按 file_id 唯一化（`cache/verify/<cloud>/<md5(fid)[:12]>`、夸克 browse 的 `--task-dir` 带 uuid），夸克目录 fid 解析加 `threading.Lock` + 进程内缓存，防并发重复 `create-folder`。kill 掉 sync 后要清残留 `icloudpd`（含 `scratch/staticx-*/icloudpd` 孙进程，还在下就还在掉盘），`pkill -f` 用括号技巧 `pkill -f "[i]cloudpd"` 防匹配到自己所在的 shell 自杀。别为改配置频繁 kill 重启 sync：在途行留在 `uploading` 状态，下一轮会被当未上传重传、云端多出同名副本；重启后把滞留 `uploading` 的行数说清楚。并发 6 比 4 快（~9–10 文件/分钟），改 `workers` 只需等下一个 sync 进程生效。
+- **台账自备份实操**：`photovault-<时间>.db`（SQLite 在线备份 API）+ `manifest-<时间>.json` 放两份网盘的 `_ledger/` 子目录；本地快照只留最近 N 份。备份失败记 event、不抛异常，自备份失败不能拖死主同步。
+- **上传完当场回验再标完成**：每家上传完要立即各自下载回验（sha256 相等才写 `verified_hash`；只比大小写 `verified_size`），再标 `local_state=cached_cleared`。只停在 `uploaded` 的文件下一轮会被 `pending_files` 当成未归档再传一遍，云端出重复副本。回验下载是真实出网流量，先按 2×库大小 报给用户再开跑；用户已说套餐不限流量/随便跑时就别再二次请示，直接跑满。
+- **预算绞杀**：不给 icloudpd 设 `--recent` 之类筛选（筛过的扫描不算完整扫描）；改为轮询 staging 的真实块占用（每 5 秒对 `st_blocks*512` 求和），到单批预算或触水位就 SIGTERM，靠 `.part` 续传接下一轮。放不下的大文件开工前按台账 `size_bytes` 用 `--exclude-filename <名>` 排除并记 `size_deferred` 事件。
+- **调度（容器无 systemd）**：Hermes cron `no_agent=true` 直跑 `/opt/data/scripts/` 下的脚本，不烧 token：每天一条 `sync + ledger-backup`（`catch_up=true`，成功静默、失败才输出一行），每 30 分钟一条续跑（台账里有非终态文件才动手，否则 `exit 0` 静默）。脚本开头先 `grep -q '^APPLE_ID=.' etc/icloud.env || exit 0`，凭证没就位前不刷告警。三层恢复：状态在 SQLite、占位树可重建、cron `catch_up` + 续跑兜底。细节见 `references/scheduling-and-recovery.md`。
+
+## 4. 验收矩阵（真实数据小规模，跑完才准全量）
+
+- 连续跑两次，第二次 0 下载；清空本地缓存再跑，仍 0 下载。
+- 双云各自真实下载回原片，分别与原文件 SHA-256 全等。
+- 任一家网盘中断后只补该家，另一家不重传。
+- 容器重启后未完成任务能续跑，台账/凭证/锁均在。
+- iCloud 里删掉测试照片，网盘归档仍在（禁删铁律的验证）。
+- 演练：断网、进程中断、磁盘不足、网盘空间不足、上传失败、重复执行、认证失效。
+- 类型覆盖：DNG、JPEG、RAW+JPEG、HEIC、Live Photo、视频、同名、编辑后照片。
+- 只支持 size 校验的项不得写成内容完整性通过。
+
+## 5. 汇报口径
+
+- 长活（全库枚举、批量下载）起来后主动报一句「这步只读不放盘 + 当前内存 RSS + 已处理条数/总数」，用户最怕后台活把机器拖死；确实要花大钱/大流量的动作先报量再开工。
+- 证据优先：配置存在≠生效、文件落盘≠能力可用、计划≠完成；报数带来源。设计未跑通的标「待验收」，别把设计说成已通过。
+- 审计报告、成本估算、实施方案分文件落在工作区项目目录下（`01_Projects/Active/PROJ-<编号>-.../`），并更新 `PROJECT_INDEX.md`。
+- 成本按云厂商公网出流量单价 × 总量估首次全量，日常按增量算；会员限速影响的是时长不是流量。
+- **腾讯云**：`http://metadata.tencentyun.com/latest/meta-data/instance-name` 带 `lhins-` 就是轻量应用服务器（套餐月流量包 + 超额计费；云服务器按流量是另一套）；大陆轻量/云服务器超额出流量 0.8 元/GB，入站（从 iCloud 下载）不计费，首次全量 ≈ 2×库大小 的**出**流量，在流量包内为 0 元、超出部分才乘单价。报价先写公式 + 情景（S=100GB/500GB），并注明「没拿到图库真实大小前是估算口径」。

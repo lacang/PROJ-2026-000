@@ -56,6 +56,16 @@ metadata:
 - 默认 pip 拉的 torch 可能是 CUDA 版（`+cuXXX`），venv 直接 5.8 GB。无 GPU 的机器装 CPU 版，省 4 GB 以上。
 - 线程数按 `torch.set_num_threads(4)` 给满，Paraformer 是非自回归结构，加线程基本线性加速；同时跑别的重活时降到 3 并配 `nice -n 10`。
 
+### 内存红线（共享容器，顶满会非正常重启）
+
+这台机器总内存 7.6 GB，agent 网关、浏览器、语音、node 等常驻服务一起分。**一个 ASR 进程实测占 1.8 GB RSS**（Paraformer-large）；基线就已经在 3.3 GB 上下，再叠一个常驻 chromium 就能冲到 6.4 GB，宿主机 OOM 后容器非正常重启（`/opt/data/logs/container-boot.log` 留 `prior_exit=unclean`，`uptime` 归零，所有进程/cookie 清空），用户那边就是「服务器炸了」。
+
+- 开跑前 `free -m` 看 `available`：**低于 3 GB 先别开**，先杀掉浏览器会话、别的转写实例。
+- 转写用 `nice -n 15` + `torch.set_num_threads(2)` + 切块 300 s，一次只跑一条，**绝不并行两条 ASR**；跑起来以后抽查 `free -m`，`available` 掉到 1.5 GB 以下立刻停。
+- 别指望换小模型省内存：SenseVoiceSmall 实测 RSS 约 2.3 GB（比 Paraformer 的 1.8 GB 还多），2 线程 RTF≈0.19，还更慢。要省只能少开东西、少拉并发。
+- 判断是不是被重启：`cat /proc/uptime`、`tail /opt/data/logs/container-boot.log`、`cat /sys/fs/cgroup/memory.peak`——cgroup 没有 `memory.max`，OOM 事件记不出来，peak 值是最直接的证据。
+- 重启后批处理靠产物去重续跑：每条先判 `jsonl` 存在且非空就跳过，别从头再来。
+
 ## 2. 抽音频
 
 ```bash
@@ -166,6 +176,8 @@ nice -n 10 /opt/data/tools/funasr-venv/bin/python scripts/asr_full.py in.mp3 out
 
 ## 坑
 
+- **坑：长跑转写直接 `terminal background=True` 起。** 它会随容器重启/会话结束一起没，之后 `process_manage poll` 返回 not_found；直接在命令行写 `nohup ... &` 又被 terminal 工具挡掉（无输出、exit -1）。要真正脱离：写个 launcher 脚本，`subprocess.Popen([...], stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)`，外面一行 `python launcher.py` 起完就退。
+- **坑：`pkill -f xxx.py` 连自己的 shell 一起杀。** 当前 bash 的命令行里就有这个字符串，pkill 会匹配到自己，工具里表现为 exit -15、没有输出。用 `pkill -f "[x]xx.py"`（方括号拆开）或记 pid 直接 `kill <pid>`。
 - **坑：`pip install` 在国内源上超时 300 秒。** 装小包也要先 `-i https://pypi.tuna.tsinghua.edu.cn/simple`；装不上就走上面 §7.8 的手写方案，别在网络上耗。
 - **坑：`ffmpeg -f concat` 的 list.txt 写相对路径。** 相对路径是相对 **list 文件所在目录**解析的，`file 'demos2/x.mp3'` 配 `demos2/list.txt` 会变成 `demos2/demos2/x.mp3`，ffmpeg 直接 `No such file or directory`。拼合集时用 `os.path.abspath()` 写绝对路径。
 - **坑：从 md 重新生成逐字稿时不断言块数。** 解析 `**[mm:ss]**` 标记生成纯文本稿，必须先 `assert 块数 == ASR 段数`，否则少写一个标记的那一段会静默并进上一段（读起来毫无异常，只是时间码对不上）；解析前还要把源文件在「改错说明/附录」标题处 `split` 截断，否则附录文字会被吸进最后一个时间码段落里。交付前用 `grep -o '^\[[0-9:]*\]'` 列出全部时间码，跟预期序列逐个对。

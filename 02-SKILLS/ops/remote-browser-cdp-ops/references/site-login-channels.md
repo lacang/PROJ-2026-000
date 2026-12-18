@@ -36,6 +36,8 @@
 ## 走不通的
 
 **腾讯云（cloud.tencent.com/login）**
+- 登进控制台之前先看元数据，别把「没登录」当成「什么都拿不到」：容器内 `curl http://metadata.tencentyun.com/latest/meta-data/{instance-id,instance-name,placement/zone,placement/region,instance/instance-type,payment}` 能直接读实例 ID、机型、可用区和计费方式（实测 ins-hl7npdxj / SA2.LARGE8 / ap-beijing-7，基础网络实例），无有效响应才说明本机不是腾讯云实例。**套餐里的月流量额度、账单、超额费用 metadata 不给，只能登控制台看**；报告时把两部分分开写。
+- 「微信登录」是默认 tab，二维码在 `open.weixin.qq.com` 跳域 iframe 里、且落在首屏下方（780×437 视口约 y=100–300）；iframe 是 OOPIF、`Page.getFrameTree` 看不到它，先滚动再按父页面 iframe rect 截图裁图（见主技能登录通道节）。
 - 入口：微信登录、邮箱登录、QQ、小程序公众号、子用户、通行密钥。会话型登录，重启浏览器常被踢回登录页。
 - 「邮箱登录」下是 `请输入邮箱地址 / DNSPod账号` + `请输入腾讯云账号密码` 两个框，没有验证码入口。切 tab 用 `el.click()` 即可（不拦脚本点击）。
 - 提交按钮在表单 action 容器里（`accsys-tp-btn--primary`，居中坐标约 y=458），**不是**页面顶部导航那条 y≈28 的「登录」——按文字点会命中导航、提交不发生，要用表单容器内按钮坐标并用 `elementFromPoint` 确认命中。

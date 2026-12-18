@@ -135,6 +135,8 @@ echo "拉起失败，详见 $LOG"; exit 1                          # 只有这�
 
 **在这台机器上，看门狗由 Hermes cron 脚本模式承载，不是 systemd**（容器 pid 1 是 s6，没有 `systemctl`）。用 `cronjob_manage create` 配 `no_agent=true` + `deliver=local` + `schedule=every 5m`：脚本健康时静默（空输出不发消息），只有真拉不起来才输出一行告警。`script` 参数只收 `/opt/data/scripts/` 下的**裸文件名**，传绝对路径会被 `Script path must be relative to /opt/data/scripts/` 挡回——把脚本放进该目录、只填文件名。看门狗在 `jobs.json` 里是普通 job，备份/审计一并考虑。**确认是误判的看门狗，先 pause 不要 delete**（`cronjob_manage` 的 pause，job 仍留在 `jobs.json`）：要的是"关掉开关、随时能恢复"，删掉就丢了可恢复性，也不利于事后复盘。
 
+**不是看门狗而是周期业务作业**也走同一套 `no_agent=true` 直跑脚本：周期任务传 `catch_up=true`，容器/网关重启后补跑停机期间漏掉的轮次。作业还在等用户授权/填凭证时，脚本开头先 `[ -f credfile ] && grep -q '^KEY=.' credfile || exit 0` 静默退出，否则凭证没就位前每轮都把“失败”告警刷进对话。成功静默、失败由脚本自己 `echo` 一行摘要再 `exit 0`（引擎对非 0 退出会额外发 error alert，容易重复打扰）。
+
 ## 别人下发的配置：默认是不安全的
 
 服务商/厂商的配置文件是按“桌面客户端、信任局域网”写的。搬到公网服务器上必须先改。固定清单：
