@@ -62,7 +62,26 @@ SSH_ASKPASS=/path/to/ap.sh SSH_ASKPASS_REQUIRE=force DISPLAY=:0 \
 
 - helper 必须有执行位；密码文件 600；helper 内容里不回显密码本身。
 - helper 落 `/tmp` 或 scratch，用完删除，别留在工作台。
-- 密码认证被服务端拒绝、而机器里有可用私钥时，**先用私钥登录确认接入卡可用**，别急着重置密码——重置会覆盖当前真实密码，并把其他正在用密码的智能体一起踢掉。报告里分开写"密码认证失败 / 密钥登录成功 / 卡是否可用"三件事，别合成一句。
+- 密码认证被服务端拒绝、而机器里有可用私钥时，**先用私钥登录确认接入卡可用**，别急着重置密码——重置会覆盖当前真实密码，并把其他正在用密码的智能体一起踢掉。报告里分开写"密码认证失败 / 密钥登录成功 / 卡是否可用"三件事，别合成一句。找现成私钥先翻 `~/.ssh/config` 里已有 `ProxyCommand` 用的 root 私钥（如 `-i <SSH私钥路径> root@host`），比翻目录快。
+
+## 给指定用户追加登录公钥（幂等 + 验权限 + 报主机指纹）
+
+用户贴来一把公钥（带 comment）要求加到某个用户时，在宿主机 root 下按这个顺序一次做完：
+
+```bash
+PUB='ssh-ed25519 AAAA... comment'
+mkdir -p /home/<user>/.ssh && touch /home/<user>/.ssh/authorized_keys
+grep -qxF "$PUB" /home/<user>/.ssh/authorized_keys || printf '%s\n' "$PUB" >> /home/<user>/.ssh/authorized_keys
+chown -R <user>:<user> /home/<user>/.ssh
+chmod 700 /home/<user>/.ssh && chmod 600 /home/<user>/.ssh/authorized_keys
+ls -ld /home/<user>/.ssh; ls -l /home/<user>/.ssh/authorized_keys; cat /home/<user>/.ssh/authorized_keys
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+```
+
+- 用 `grep -qxF` 整行精确去重，追加用 `printf`，**不要重写整个文件**（现有公钥一行不能少，`cat` 出来核对行数与旧行还在）。
+- `chown -R` 放在 `mkdir/touch` 之后、改权限之前；文件已存在时也要重新 chown，root 新建的文件属主会是 root，sshd 严格模式会拒登。
+- 主机指纹从 `/etc/ssh/ssh_host_ed25519_key.pub` 用 `ssh-keygen -lf` 现取，不凭记忆。
+- 只动目标用户的 `authorized_keys`，不碰 `sshd_config`、不 reload sshd。
 
 ## 直连被墙时的兜底：HTTPS 上的 WebSocket 隧道
 公网 TCP 端口被黑名单 + 云安全组双挡，而出网 HTTPS 通时，走 WebSocket 承载 SSH。完整配方见 `references/ws-tunnel-ssh-fallback.md`。要点：quick tunnel 地址重启会变，必须留刷新办法或改固定域名。

@@ -1,0 +1,17 @@
+{
+  "ground_truth": {
+    "父母": "父丧母健在",
+    "兄弟": "独生子女",
+    "婚姻": "未婚",
+    "子女": "无子女"
+  },
+  "offsets": {},
+  "kaoke_facts": {
+    "fu_sang": true,
+    "mu_sang": false,
+    "brothers_n": 0,
+    "wife_alive": false,
+    "sons_n": 0,
+    "daughters_n": 0
+  }
+}

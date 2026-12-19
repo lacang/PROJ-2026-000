@@ -61,6 +61,17 @@ metadata:
 - 国内邮箱（163/QQ）收海外站点验证信常延迟或进垃圾箱：判「没收到」之前先翻垃圾箱、看延迟。
 - 收尾按「差一步」写：已经做到哪一步（邮件确实发出去了）、现在缺什么（一个授权码 / 让他贴一条链接）、两条路线各花多久。不要从头复述过程。
 
+## Supabase 站点：直接打 Auth API，不用开浏览器
+
+前端用 Supabase 的站（bundle 里见 `VITE_SUPABASE_URL`、`VITE_SUPABASE_ANON_KEY`）可以全程走 API 注册，省掉浏览器填表：
+
+1. 在页面 JS bundle 里找 anon key（`eyJ...` JWT，role=anon）与后端地址。`VITE_SUPABASE_URL` 构建后常被替换成同源代理（如 `https://<site>/api/supabase`），以 bundle 实际出现的为准。所有请求 headers 带 `apikey: <anon>` 与 `Authorization: Bearer <anon>`。
+2. `POST /auth/v1/signup {"email":..,"password":..}`（密码带符号的随机串）。返回里有 `confirmation_sent_at` 说明要邮箱 OTP；若直接返回 `access_token` 则已登录。
+3. 读信走 `imaplib.IMAP4_SSL(host, 993)` 直连邮箱（网页邮箱域名通常可直连），不必开 Roundcube；先 `select('INBOX')` 再翻 `Junk`。Supabase 默认模板发的是 6 位数字码（不是链接），信到得很快，等十几秒再查。
+4. `POST /auth/v1/verify {"type":"signup","token":"<码>","email":..}` 换回 `access_token`（用户 JWT）。
+5. 带用户 JWT 访问 `GET /storage/v1/object/authenticated/<bucket>/<path>` 下文件；**用 anon key 打同一路径会返回 `Object not found`，别当成文件不存在**。
+6. 拿到账号后照「凭据落盘」写进 `<本机凭据文件>.md`（平台、登录地址、账号、密码、用途）。
+
 ## 第三方 OAuth 授权（把某个服务接进本地，不是注册）
 
 - 优先 **OAuth 授权码（`redirect_uri=oob`）**，其次设备码；**不要让用户扫我在服务器上截的登录二维码**——他要一边看聊天一边另找设备扫，实际做不到，会直接回“我没有办法给你扫这个码”。
@@ -103,3 +114,4 @@ metadata:
 
 - `references/free-mail-providers.md`：免费邮箱各家实测拦截情况；163 手机号通道的真实选择器与短信验证指令读取法；Proton 三段式套餐页；免手机临时域做法及其为何不能当长期身份。
 - 在用户已登录的远端浏览器里填表、点按钮、判断登录通道能不能走：见 `remote-browser-cdp-ops`。
+- 用自己可读邮箱注册第三方站、拿完登录态后批量下载资料包（含 7zz 解压）的完整案例流程：见 skill social-content-opportunity-research 的参考文件 author-site-pack-harvest.md。

@@ -274,6 +274,19 @@ If systematic investigation reveals issue is truly environmental, timing-depende
 
 **But:** 95% of "no root cause" cases are incomplete investigation.
 
+## Before Naming a Remote Service as the Cause
+
+When the visible failure is an external API erroring (HTTP 5xx, timeouts, TLS handshake timeouts, connection resets), that error is the *downstream* of your own egress path. Test the layers you own before blaming the peer:
+
+1. **Measure the local link, not the endpoint log.** TCP retransmission ratio from `/proc/net/snmp` (`RetransSegs / OutSegs` delta over a few seconds), NIC `tx_dropped/tx_errors`, and one single-stream upload plus one download. High retransmission with zero NIC drops means packets are lost outside this host.
+2. **Probe a second, neutral destination** (a different provider or a plain speed endpoint). If it degrades the same way, the named API is a victim, not the cause.
+3. **Compare host vs container throughput** in the same time window to rule out another local process sharing the link.
+4. Only after those pass is "the remote service is rate-limiting us" a hypothesis worth stating.
+
+Never say "root cause found" when the only evidence is the failing component's own error message. State the causal chain, name which alternatives were ruled out and by which measurement, and if the true cause sits behind a console you cannot read (cloud bandwidth/traffic quota), say that this layer is unverified and what you need to confirm it.
+
+Wording rule while still investigating: report "当前最强假设 X，下一项验证 Y" — never "原因找到了" until the control measurement exists. Being corrected twice in one thread (first blamed the API, then blamed a local rate limit that did not exist) costs more trust than saying "还没定".
+
 ## Supporting Techniques
 
 These techniques are part of systematic debugging and available in this directory:

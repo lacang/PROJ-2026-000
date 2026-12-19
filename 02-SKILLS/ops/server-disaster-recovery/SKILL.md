@@ -104,6 +104,15 @@ PDF 走 Markdown → HTML → Chrome `Page.printToPDF` 这条路（`/opt/data/sc
 
 回复第一句给文件，第二句给「覆盖了什么、验证过什么」，第三句把未做的说清楚（如整目录覆盖恢复没演练、网盘 token 不自愈）。不重述过程。用户对「为核验久等」零容忍：把多项断言合进一次调用、只输出布尔/计数，先报结论再按需展开；别让他看着一长串调查工具调用干等。
 
+## 5.5 宿主机通道与资产盘点表单
+
+回答「服务器/agent 接入资料表」（服务器数量、系统、配置、Tailscale IP、SSH 端口与用户、sudo、Docker、面板；Hermes 与 DSH 的仓库/目录/启动/配置/渠道/API/数据库；火山引擎开通项）时，全部现查，不抄旧文档。现成清单与一次跑完的采集命令见 `references/stack-inventory.md`。
+
+- **宿主机通道优先级：root 公钥 `ssh -i <SSH私钥路径> root@<服务器IP>` 先试。** 容器内 `hsh.sh`/`hx.sh` 与 `.ag_server_pass` 走 ag 密码 askpass，密码轮换后会直接 Permission denied；`id_vault` 的 root 通道仍在，用它查宿主机（Ubuntu 24.04、4C16G、178G 盘、Tailscale 100.85.55.62、Docker 与 tailscale 服务、sshd 22/2223 + Tailscale SSH 2222）。
+- 容器里的 `nproc`/`free` 是 cgroup 视图，不等于宿主机；核数与内存要 `ssh root@... nproc / free -h` 复核。
+- 端口与入口以 `ss -tlnp` 与 `nginx -T` 为准，不能只看 compose；Hermes 有 9119 dashboard、127.0.0.1:8642 API（relay 8643）；DSH 有 3080 web 与 headless。
+- 火山引擎开通项只能从本机 key 文件与调用痕迹推断（方舟模型在用；豆包语音 key 在、具体 ASR/TTS 权限要控制台确认），没有痕迹的写「待核实」，不编。
+
 ## 6 一键复活包：钥匙与锁分开放
 
 用户要「服务器炸了拉回来就复活」时，如实给边界：能做到的是「新机器装好系统后一条命令全恢复」；裸机自己装 OS 这步省不掉，除非买云厂商整机快照（持续收费，与省钱偏好冲突），不作为默认方案。别把半自动说成一键。

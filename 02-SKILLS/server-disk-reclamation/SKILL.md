@@ -53,6 +53,15 @@ metadata:
 - **云平台自动写入 `/etc/fstab` 的挂载点常是相对路径**（如 `data/disk`），重启后 cwd 不对就挂不上。改前 `cp /etc/fstab /etc/fstab.bak-$(date +%Y%m%d%H%M%S)`；改成绝对路径并加 `nofail`：`UUID=<uuid> /root/data/disk ext4 defaults,nofail 0 2`。UUID 用 `blkid <设备>` 取，别写设备名（`/dev/vdb` 重启可能漂）。原文件里可能同时留着云平台那条，改完用 Python 把重复条目删干净，再 `umount <挂载点> && mount -a` 验证挂回来了（`df -h` 复核），别只 `mount -a`。
 - **标称容量对不了账时按三层拆**：`blockdev --getsize64 <设备>`（厂商标称字节，200G = 214,748,364,800）→ `dumpe2fs -h <设备>`（Block count × Block size 与 inode 数算出元数据，常见 3~4G）→ `df -h`（总量已扣元数据）。差额里最大的一项往往是 ext4 默认 5% 保留块（看 `Reserved block count`）。
 - **保留块按用途调，不是越大越好**：单用户、只给 root 用的数据盘直接 `tune2fs -m 1 <设备>`，在线生效、不动数据，`df -h` 立刻能多出约 8G（200G 盘）；`dumpe2fs -h` 复核 `Reserved block count` 变了算数。降到 0 不留 fsck/碎片缓冲，最低 1%。
+- **新盘挂在宿主机，Docker 容器里看不见**：docker 的 bind 是 private 传播，宿主机上后加的 `mount --bind`（甚至往 `/opt/hermes-agent/data` 下建的挂载）不会传进正在跑的容器——宿主机 `df`/`findmnt` 一切正常，容器里 `df -h /opt/data/<新目录>` 还是老盘。判据只有一条：**在容器里 `df` 看到新容量才算通**。
+- **不重建容器把新盘接进去**（宿主机 root 执行，容器 init pid 和主次设备号现查）：
+  ```bash
+  PID=$(docker inspect -f '{{.State.Pid}}' <容器>)
+  MAJMIN=$(lsblk -no MAJ:MIN /dev/vdb)   # 容器 /dev 下通常没有这个设备节点
+  nsenter -t $PID -m sh -c "mknod /dev/vdb b ${MAJMIN%%:*} ${MAJMIN##*:} 2>/dev/null; mount /dev/vdb /opt/data/pv-extra && echo MOUNTED"
+  ```
+  宿主机已经挂过的同一块 ext4 在容器 mntns 里再挂一次可行（别两侧同写）；`nsenter -m` 里路径按容器根解析，宿主路径（如 `/root/...`）当 source 会报 does not exist，要用 `/dev/<盘>`。
+- **这种 mount 不持久**：宿主机 `fstab` 只管宿主机开机挂载；容器重启后 mntns 里的 mount 消失，`/opt/data/<目录>` 退回成空目录（数据还在盘上但看不见）。长期用要在宿主机加开机/定时复挂（如 systemd 或定时 `nsenter` 检测），或以后重建容器时把它写成 `-v`。
 
 ## 相关
 
