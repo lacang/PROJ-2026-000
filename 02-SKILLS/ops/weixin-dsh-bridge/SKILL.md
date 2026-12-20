@@ -10,7 +10,7 @@ description: Use when 用户想在微信跟 DSH 对话或消息以 /d 开头。�
 ## 触发与执行
 - 用户消息以 `/d` 开头（或明确说“问 DSH / 让 DSH 做 X”），把前缀后面的内容作为问题。
 - 执行：`bash /opt/data/scripts/dsh_bridge.sh "问题" [session_id]`
-  - 脚本已配好混元 key、代理、DSH_HOME，调用 `dsh headless`，只输出干净答案（stderr 已丢弃）。
+  - 脚本已配好各家 key（混元 + 火山 ark）、代理、DSH_HOME，调用 `dsh headless`，只输出干净答案（stderr 已丢弃）。
   - 带第二个参数 `session_id` 可续聊；首次不带，记下返回的会话标识供下一轮用。
 - 同步任务，通常 6–20 秒。按 P0 纪律先秒回用户“已转 DSH”，再后台执行，结果回来立刻发回。
 - 回复时标注“DSH 回复：”，让用户知道是 DSH 的答案不是我的。
@@ -56,8 +56,18 @@ description: Use when 用户想在微信跟 DSH 对话或消息以 /d 开头。�
 - **蜂群 = 内置 agent team 工具**，包名 `dsh-agent-team`（描述是共享 task DAG / subagent tree，位于 `@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-agent-team`）。DSH 会话里的工具名：`agent_teams_create`、`agent_teams_status`、`subagent`、`list_agents`、`wait_agent`、`send_message`。写能力说明或派活 prompt 时直接点名这些工具，否则它只会用 bash 一件件串着干。
 - 核实一次会话是否真用了蜂群：解压它的 `session.v4.jsonl.zstd`，数 `tool/call` 里的 `name`（出现 `agent_teams_create` / `subagent` 才算），看最后一条 `turn/end` 的 `reason.kind=completed` 判跑完没跑完（解压与判读细节见 delegated-work-supervision 技能的会话进度参考節）。
 
+## 换模型：改 profile 的 cordis.patch.yml，并确认启动脚本带了对应 key
+
+- DSH 每个 profile 一份模型配置：`<本机凭据文件>/profiles/<profile>/cordis.patch.yml`。`headless`（命令行桥接、/d 那条）和 `web`（手机 App / 工作台）各管各的，改一个不影响另一个。用户问「DSH 为啥用的是 X 模型」先看这两份。
+- 默认模型由 `- id: agent-default-model` 的 `config: {provider, model}` 决定，是**整块替换**，必须写全两个字段；provider 定义在 `- id: llm-pi-ai` 下（`apiKeyEnv` + `baseURL` + `models` 列表）。现成的两家：`ark`（火山，key 文件 `<本机凭据文件>`，模型 `deepseek-v4-1-flash-261214`）、`tokenhub`（混元，`<本机凭据文件>`，`hy4-flash`）。
+- **provider 的 key 由 `apiKeyEnv` 从进程环境取**：改完模型还要确认起 headless 的脚本 export 了那个 env。`/opt/data/scripts/dsh_bridge.sh` 原来只 export 了 `HUNYUAN_API_KEY`，切 ark 必须补 `export ARK_API_KEY="$(cat <本机凭据文件>)"`，否则 headless 拿不到 key。`/opt/data/cache/start_dsh.sh`（web）两份都 export 了。
+- 改前 `cp -a cordis.patch.yml cordis.patch.yml.bak-<日期>` 留回退。
+- 验证只认运行证据：`bash /opt/data/scripts/dsh_bridge.sh "只回四个字：切换完成"` 跑一条，再解最新会话的 `system/message` 文本——里面会写 `powered by the <model> model` 且不含旧模型名，才算真生效；配置文件改了不等于生效。
+- 改配置之前已经起的会话/蜂群不会中途换模型，要等它跑完或重起。
+- `feiyu_gateway.py` 的 `ARK_API_KEY` 读的是老的 `<本机凭据文件>`（也能调 261214）；换 200 元 key 时别漏这一处。
+
 ## 关键事实
-- 自检测得：dsh 0.2.2-rc.5 / Node v26.12.1，profile=headless，技能 57 项，provider=tokenhub(hy4-flash)，工作目录 /opt/data。自检脚本实测 RC=0、可接单。
+- 自检测得：dsh 0.2.2-rc.5 / Node v26.12.1，profile=headless，技能 57 项，工作目录 /opt/data。自检脚本实测 RC=0、可接单。**provider 跟着 profile 配置走（现 headless 与 web 都走 ark `deepseek-v4-1-flash-261214`），别把某一时刻的模型名写死当事实**。
 - Web 模式 `dsh web` 曾有一次启动失败（EADDRINUSE，2026-11-26 旧记录），但 2026-11-27 复核 `dsh web` 进程在跑、`/dsh/` 返回 401 认证门（活着）。
 - 凭据一律不回显：混元 key 在 <本机凭据文件>，DSH Web token 在 <本机凭据文件>。
 - DSH 定位事业部总监、可并行；我是总经理。能并行的活拆给它。

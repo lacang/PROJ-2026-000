@@ -36,3 +36,20 @@
 - **验真要拿实物，不看自述**：固件/产物按 `SHA256SUMS` 逐件实算比对（声明、receipt、实测三处一致才算真）；测试结论读 evidence 文件里的通过计数（`N checks passed`），不听「全绿」；对照交付说明扫一遍敏感信息（明文 Wi-Fi 密码、凭据值），确认公开版已清理。
 - **clone 后 `git status` 一堆 tracked 文件标 M，先辨行尾噪音**：`git diff` 若每个文件都是 1 增 1 删、改的是行尾（autocrlf），是 clone 时的换行转换，不是内容改动。`git checkout -- .` 还原 tracked 文件即可，未跟踪的核验记录会保留。别把这些 M 当成协作者改了不该改的东西。
 - 核验记录写在 clone 目录里、保持 untracked：来源仓库/PR/分支、HEAD SHA、落地目录、验了哪几样、结论、阶段边界。留给下次复核，但不提交、不 push。
+
+## 给 Codex 的交接卡走中转仓（`08_System/工程交接/`）
+
+用户说「我跟 Codex 说一声 / 写个交接」时，交付物是一张卡文件，写进 `/opt/data/workspace/08_System/工程交接/NN_<主题>_接续卡.md` 并推到中转仓 main。卡里四块：一句话结论（main 现在到哪个 commit）→ 分支现状（含可回退的分支、未推的分支、被 .gitignore 排除的产物）→ 设备/现场现状 → 给 Codex 的边界（从 main 起 `codex/<任务名>` 分支、不 push main、不要再照旧版入口/目录写）。
+
+**工作区本地分支常领先/落后 origin/main 好几个 commit、还带一堆未提交改动**，别 checkout main 或 stash 整棵树。只把这张卡推上去：
+
+```bash
+cd /opt/data/workspace && git fetch origin
+git worktree add /opt/data/cache/scratch/ws_main origin/main
+cp '08_System/工程交接/NN_xxx.md' /opt/data/cache/scratch/ws_main/08_System/工程交接/
+cd /opt/data/cache/scratch/ws_main && git add '08_System/工程交接/NN_xxx.md' \
+  && git -c user.name=hermes -c user.email=hermes@localhost commit -m '加 <主题> 接续卡' \
+  && git push origin HEAD:main
+cd /opt/data/workspace && git worktree remove /opt/data/cache/scratch/ws_main --force
+git ls-remote origin refs/heads/main   # 核 main 真指向新 commit
+```

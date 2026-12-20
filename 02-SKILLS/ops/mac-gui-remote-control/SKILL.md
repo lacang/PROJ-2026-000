@@ -77,8 +77,20 @@ ssh mac 'osascript -e "tell application \"System Events\" to key code 36"'
 
 发完的确认三件套：输入框清空、对话区出现新用户气泡、出现「思考中/深度求索中」且没有待点的确认框；再核对会话 `.zstd` 的 mtime 往前走。
 
+## 系统密码弹窗 / 授权开关（系统设置、系统扩展、DriverKit）
+
+- 开关本身用 helper 点（坐标 = 截图像素 ÷ 2）；点完会弹「系统扩展正在尝试修改…输入密码允许此操作」，用户名已填、密码框已聚焦。
+- 输密码也走 CGEvent 键盘，不用 osascript：空格是键码 49、回车 36，按位数循环 `CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: true/false)` 再敲 36。helper 形态：`key.swift` 接一个参数 N（敲 N 个空格再回车）。
+- **敲之前先截图确认弹窗还在、密码框是空的**；弹窗被关掉的话你敲的字符会落进前台别的窗口。
+- 敲完等 2 秒用状态命令验证，不要看截图猜：`systemextensionsctl list`（看 `[activated enabled]`）、`sqlite3 TCC.db`。
+- SwiftUI/自绘窗口的按钮用 AX 枚举常返回空（`every button of window 1` → `,,`）。改从截图定位：用 PIL 找蓝色按钮/开关滑块的像素簇（蓝：b>180 且 r<110），取包围盒中心 ÷ 2 去点；开关关着时是灰色圆角胶囊，靠灰度 ASCII 图找形状。
+- 打开系统设置指定页用深链，别在侧栏里导航：`open "x-apple.systempreferences:com.apple.LoginItems-Settings.extension?extensionPointIdentifier=com.apple.driverkit.extension"`。
+- 系统提示框（UserNotificationCenter）的按钮能直接 AX 点：`tell (first application process whose name is "UserNotificationCenter") to click button "允许" of window 1`；先 `get name of every button of window 1` 看按钮名。
+- **用户可能正在用这台 Mac**：点之前先 `osascript -e 'tell application "System Events" to get name of first application process whose frontmost is true'`，不是目标 App 就别盲点（会点到他的浏览器/文档里）。
+
 ## 坑
 
+- **Mac 锁屏时合成键鼠事件被吞，别反复试**：lock screen 走 secure input，`osascript keystroke` 和 CGEvent 点击/键盘都进不去，试 1 次不成就停。判锁屏 `ioreg -n Root -d1 -a | grep -A1 CGSSessionScreenIsLocked`。锁屏下的配置类活（填 key、开权限、设自启）改走 `mac-remote-app-provisioning` 的无人值守路线，别等解锁。
 - **原生 App 的自绘按钮（如照片的「全部删除」「恢复」）不吃 System Events 合成点击**：`click e` 会返回 "clicked X" 却根本没触发，必须截图确认界面真的变了，别信 `click` 的返回文字。合成键盘（如 `key code 51` 删除）在窗口没拿到真键盘焦点时同样落空。可靠替代：走菜单栏 `click menu item ... of menu 1 of menu bar item ...`（菜单项响应合成点击），或点弹出确认框里的标准 AXButton——**系统标准对话框的按钮能点，App 自绘的不能**。
 - **别遍历 `entire contents of window` 逐个读属性找输入框**：Electron（DSH）上这会在 120s 超时——`entire contents` 本身就慢，再对每个 AXTextArea 读 position/size/value 直接卡死。按截图坐标准确点击，或光标已在框里就直接粘贴。
 - **ssh 里的 `pbcopy` 是静默死路**：写进去 `pbpaste` 读回 0 字节；文字一律用上面的 `osascript set the clipboard to`。
@@ -90,6 +102,8 @@ ssh mac 'osascript -e "tell application \"System Events\" to key code 36"'
 - `screencapture` 需要 `sshd-keygen-wrapper` 已有「屏幕录制」权限；能拍到桌面却读不到窗口内容时先查这项。
 - `swift -e` 不支持多行（报 `unknown argument: '-e'`），必须写 `.swift` 文件再 `xcrun swiftc` 编译或 `swift file.swift`。
 - 跑完删掉 Mac 上的 `/tmp/clicker`、`/tmp/*.swift` 临时文件，不留垃圾。
+- `swiftc` 在 i5 老机上第一次编译要几十秒到一两分钟，放后台跑再看日志，别当成卡死；编译好的小工具留着复用（点击/键盘各一个）。
+- `screencapture -x` 抓不到防截屏窗口的内容（`sharingType=none`）属正常，那是被测功能的预期效果，不是截图坏了。
 
 ## 已验证
 

@@ -8,13 +8,13 @@ metadata:
   hermes:
     tags: [mijia, smart-home, agent, mcp]
     related_skills: [smart-home-agent-control]
-description: "Use when 要让 Agent 直接控制米家/智能家居设备（开灯关灯）。登录态本机扫码后搬到服务器。"
+description: "Use when 要控制米家或 HomePod 等智能家居设备（开灯、设闹钟）。米家登录态本机扫码搬运。"
 ---
 
 # 智能家居接入 Agent（米家）
 
 ## When to Use
-用户要 Agent 直接控制家里的米家设备（开灯/关灯/调亮度），或要把智能家居接入 Hermes/MCP。
+用户要 Agent 直接控制家里的米家设备（开灯/关灯/调亮度），或要把智能家居接入 Hermes/MCP。Apple 家（HomePod 闹钟、家庭 App）也归这本，见下面「Apple 家庭 App / HomePod」一节。
 
 目标：让 Agent 在公网服务器上直接控制用户家的米家设备（开灯/关灯/调亮度）。走云端 API，不依赖家庭局域网。
 
@@ -75,6 +75,14 @@ description: "Use when 要让 Agent 直接控制米家/智能家居设备（开�
 - Mac 晚安只降亮度 + 静音，**绝不锁屏、绝不睡眠、别用 `pmset displaysleepnow` 强制息屏**——用户明确要这台电脑一直醒着（小豆豆 Amphetamine 别关，系统「显示器关闭时允许系统休眠」别勾），机器睡了 SSH 隧道和签到 cron 就够不到。降亮度到最低即可。
 - 属性下发用 `set_devices_prop(list)` 批量 + 单进程，别逐项调用、别为一步动作另起 python（详见 reference）。
 - 完整设备码与晚安配方见 `references/device-control-and-scenes.md`。
+
+## Apple 家庭 App / HomePod（没有 CLI，只能走 Mac 上的图形界面）
+- HomePod 没本地 API/CLI：pyatv 只能读播放状态、调音量，设不了闹钟和计时器。HomePod 的闹钟只在「家庭」App 里管（macOS 15 家庭 App 打开 HomePod 卡片就有闹钟/计时器区块），或对 HomePod 喊 Siri。
+- 家庭 App 无 AppleScript 字典，Shortcuts 里也没有设 HomePod 闹钟的动作，别绕这两条，直接驱动家庭 App 界面。
+- 前提：Mac 的 Apple ID/iCloud 得先登录正常——HomeKit 数据走 iCloud 同步，没登录时 `~/Library/HomeKit` 是空的、家庭 App 看不到任何设备；登进去后要等几分钟数据才落下来。
+- 坑：家庭 App 写「此 HomePod 和此 Mac 接入同一网络时，才可查看和管理闹钟」不一定真不同网。先核实同网段：`ssh mac 'ping -c1 woshi.local'`、`dns-sd -B _airplay._tcp local.`，对比 `ipconfig getifaddr en0`（家庭网 192.168.31.x）。**别去取 Mac 的 SSID 对账**：macOS 15 上 `wdutil info`（含 root）/`ipconfig getsummary en0`/`system_profiler SPAirPortDataType` 的 SSID 都是空的，白耗轮次。同网段仍报就重开家庭 App（`osascript -e 'tell application "Home" to quit'; open -a Home`）再看；重启后它回首页概览，要再点一次 HomePod 卡片才回到闹钟区。还不行就不是网络，是家庭 App 的判定问题（论坛说法：HomePod 放在默认房间会这样，换到具名房间可恢复，未在本机验证）——直接告诉用户卡在哪，别耗着。
+- 闹钟参数（几点、只响一次还是每天重复）用户不会主动给：他说「你可以设闹钟了」就先回一句「几点、每天还是明天一次」，同时并行去验通道。
+- 状态核实靠截图 + 视觉：`ssh mac 'screencapture -x /tmp/x.png'` 后 scp 回来读；不要猜界面。
 
 ## 环境
 - 服务器 Linux（全局 Python 3.14，代理 127.0.0.1:7890）；米家专用 venv 是 Python 3.12：`/opt/data/apps/mijia-venv`，包装器 `/opt/data/scripts/mijia_mcp.sh`，登录态 `<本机凭据文件>.json`。装包走代理，调用直连。

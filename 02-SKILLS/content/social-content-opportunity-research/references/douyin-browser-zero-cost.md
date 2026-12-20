@@ -29,7 +29,7 @@ topic: 不花 TikHub 费用，从用户自己的登录态页面读全一条抖�
 2. **读页面状态只用 `js()`，不要用 `page_info()`**：`page_info()` 在抖音视频页会抛 `TypeError: Cannot read properties of null (reading 'scrollWidth')`（它读 `documentElement.scrollWidth` 时页面尚未就绪）。改用：
    `js('JSON.stringify({url:location.href,title:document.title,text:document.body.innerText.slice(0,3000)})')`
 3. **从 `document.body.innerText` 直接读，多数情况到这一步就够了**——不下载、不转写：
-   - **章节要点**：AI 生成、带时间戳的分段摘要。知识/技术类视频这里是全文骨架（实测「垃圾佬 AI 服务器十条铁律」十条全段给全），这是登录态页面**比纯文本抓取多出来的东西**。摘要异步渲染：第一次读 innerText 时「章节要点」标题后面可能只有视频标题、一条时间戳都没有，等 4–8 秒重读 `document.body.innerText` 就有，不需要刷新或重开页面；不要当成「这条没有章节要点」直接跳去抽帧或转写。
+   - **章节要点**：AI 生成、带时间戳的分段摘要。知识/技术类视频这里是全文骨架（实测「垃圾佬 AI 服务器十条铁律」十条全段给全），这是登录态页面**比纯文本抓取多出来的东西**。摘要异步渲染：第一次读 innerText 时「章节要点」标题后面可能只有视频标题、一条时间戳都没有，等 4–8 秒重读 `document.body.innerText` 就有，不需要刷新或重开页面；不要当成「这条没有章节要点」直接跳去抽帧或转写。等两轮（约 8 秒）重读仍没有带时间戳的段落，才算真的没有——30 秒级短口播本来就常没有章节要点，这时直接走第 4 步抽帧，别再空等。
   - 时长从 `document.querySelector('video').duration` 取秒数自己换算（本页的封面/合集列表里也会出现别的集数时长，别拿错）；未起播时是 0，等几秒再读。
    - 标题文案、发布时间、作者名 + 粉丝/获赞、合集第几集。
    - **互动数据**：一串裸数字，顺序固定为 **赞 / 评 / 收藏 / 分享**（如 `1.9万 / 980 / 1.3万 / 3937`，第三位是收藏、第四位是分享）。拿裸数字靠 `document.body.innerText`；DOM 的 `[data-e2e="like-count"]` 等选择器在这版页面返回 `null`，别指望它们给数。
@@ -41,8 +41,8 @@ topic: 不花 TikHub 费用，从用户自己的登录态页面读全一条抖�
    - **注意 DASH 分片**：视频和音频常是两个独立 URL，一个 URL 不等于完整有声视频；必要时用 ffmpeg 把 avc1 + mp4a 合流。
    - 抽帧识别文字时把图切小：`ffmpeg -v error -y -i in.mp4 -vf 'fps=1/6,scale=480:-1' -q:v 5 f_%02d.jpg` 逐张送 `vision_analyze`；大尺寸拼图（tile 5x4 之类）容易在 vision 超时。
    - 要限定取几帧就用 `-frames:v N`，不要写 `-vsync 0`（新版 ffmpeg 已移除该参数，报 `Unrecognized option 'vsync'` 直接退出）。
-   - 登录态浏览器在 Mac、ffmpeg 常在容器：按 `Mac 上 curl 下载 mp4 → scp 回容器 → 容器 ffmpeg 抽帧` 走，别在 Mac 上找 ffmpeg。
-   - 要一眼扫全片找线索，直接对源视频用 tile 滤镜出一张联络图，省掉先切帧再拼接：`ffmpeg -v error -y -i in.mp4 -vf 'fps=1/4,scale=540:-1,tile=2x4' -frames:v 1 grid.jpg`；2x4 是 vision 能读全的上限，别再放大。
+   - 登录态浏览器在 Mac、ffmpeg 常在容器：按 `Mac 上 curl 下载 mp4 → scp 回容器 → 容器 ffmpeg 抽帧` 走，别在 Mac 上找 ffmpeg。容器直接 `curl` douyinvod 直链（带 Referer + 桌面 UA）实测也下得动，下不动再挂 `-x http://127.0.0.1:7890`。
+   - 要一眼扫全片找线索，直接对源视频用 tile 滤镜出一张联络图，省掉先切帧再拼接：`ffmpeg -v error -y -i in.mp4 -vf 'fps=1/4,scale=540:-1,tile=2x4' -frames:v 1 grid.jpg`；2x4 是 vision 能读全的上限，别再放大。**vision 超时就把同一份素材重切成 2x2、单帧 420px 的两张**（`-vf 'fps=1/4,scale=420:-1,tile=2x2' -frames:v 2 g%02d.jpg`），别重试原来那张大图；分两张读全 8 格比一张 2x4 稳。
    - 联络图上某个小字（如角落的仓库标签）看着像地址但核 404，先回原始帧高分辨率复核：`ffmpeg -v error -y -i in.mp4 -vf "select='between(t,26,32)',scale=1080:-1" -frames:v 4 hi_%02d.jpg` 再送 vision。低分辨率拼图的小字很容易被读成根本不存在的地址，没在第二张高清帧里出现就别写进台账。
 5. **短视频默认不做逐字稿，但用户明确要求时立刻做**：默认读到要点就停，别主动上 FunASR（用户说过发的短视频一般不需要）。但用户明确说「下载下来转文字」时照做，不要拿默认规则挡明确指令。
    - **关键：页面章节要点（innerText 摘要）会漏核心内容。** 实测一条搞笑口播，摘要只给「许愿暴富」大意，完整转写才露出硬期限、奖惩条款、反测试这些真正值钱的结构。用户要文字时，摘要不可当完整内容交差——摘要是索引，不是全文。
@@ -62,8 +62,8 @@ topic: 不花 TikHub 费用，从用户自己的登录态页面读全一条抖�
 - 分享短链可能不是同一条内容：文案与短链实际标题对不上时如实标注、让用户确认，不擅自判定。
 - 抽帧读到的仓库地址与搜索结果对不上时，别把主流项目当成视频里那个：搜索常返回同类的星数最高项目，而视频里可能是小众 fork 或已删的仓库。`web_extract` 核仓库地址 404 时，台账标「fork 归属待确认」，只把可核的功能/版本/星数写成事实，不把猜的 owner 写进去。
 - 图文笔记（`/note/<id>`）没有视频流，别去读 `video.currentSrc` 或 `performance` 里的 mp4；它是几张到十几张静态图，互动数据照读，要点可能只在图里、innerText 为空时逐图 `vision_analyze`。
-- **一眼判未登录态**：`document.body.innerText` 里出现「登录」入口 + 只剩「加载中」/「视频数据加载中」、`document.title` 为空或只是个 emoji、`video` 页没有任何文案，就是当前浏览器会话没有抖音登录态，不是页面慢。等 8–10 秒重读一次仍如此就改走 TikHub，别 reload 多轮。
-- **登录态页面读不出来时先判死、再退 TikHub，别反复等。** 页面停在「加载中」且 `comments --vid` 回来 `{"count": 0, "comments": []}` 时，「真的没评论」与「CLI 没取到数」同形——不能把 0 写进台账当事实。等 8–10 秒重读一次仍空白就改走 TikHub：`GET /api/v1/douyin/web/fetch_one_video?aweme_id=` 拿 `item_title` / `desc` / `author.follower_count` / `statistics`（含 `collect_count`），`fetch_video_comments?aweme_id=&cursor=0&count=20` 拿热评；两条都要 `-o` 落盘再 parse（见 `tikhub-douyin-endpoints.md` 的控制字符坑），台账抓取通道如实写「TikHub」，章节要点那一栏写「页面未取到」，不编。
+- **判未登录态别只看「登录」两个字**：页面导航栏常驻「登录」入口、评论区写「请先登录后发表评论」，但标题、时长、赞评藏享数字照样渲染出来了——这算读到了，照常落台账，别因为看到登录入口就退 TikHub。真正的未登录是：标题/数字全空、只剩「加载中」/「视频数据加载中」、`document.title` 为空或只是个 emoji。等 8–10 秒重读一次仍如此才改走 TikHub，别 reload 多轮。
+- **登录态页面读不出来时先判死、再退 TikHub，别反复等。** 页面停在「加载中」且 `comments --vid` 回来 `{"count": 0, "comments": []}` 时，「真的没评论」与「CLI 没取到数」同形——不能把 0 写进台账当事实。区分办法：页面正文正常渲染并明写「抢首评」或「暂无评论」（同时互动栏评论位是 0）时，0 就是真事实，照写不用退 TikHub。等 8–10 秒重读一次仍空白才改走 TikHub：`GET /api/v1/douyin/web/fetch_one_video?aweme_id=` 拿 `item_title` / `desc` / `author.follower_count` / `statistics`（含 `collect_count`），`fetch_video_comments?aweme_id=&cursor=0&count=20` 拿热评；两条都要 `-o` 落盘再 parse（见 `tikhub-douyin-endpoints.md` 的控制字符坑），台账抓取通道如实写「TikHub」，章节要点那一栏写「页面未取到」，不编。
 - **退 TikHub 后要抽帧时，直链从 detail.json 拿。** `data.aweme_detail.video.play_addr.url_list[0]`（共 3 个备用 CDN）配 `-A <桌面UA> -e https://www.douyin.com/` 直接 curl；该 CDN 常很慢，前台 180s 超时只下来几 MB 时**别从头重下**，用 `curl -C -` 断点续传再跑一轮就能补齐。部分下载的 mp4 也能 ffprobe 出总时长、也能出前面若干帧，先看前段已能拿到大意；要全片就续传后再抽。
 - **抽帧联络图 4x4、单帧 480px 宽，vision 能逐格读字幕**（字幕短句清晰可读）；画面里同时有竖排身份标和底部字幕时，让 vision 按从左到右、从上到下逐格报字幕，比笼统问「讲了什么」准。
-- **口播里的项目成绩回官方 API 核，不照抄。** 视频说「XX 突破 N 万 Star」时：`curl -x http://127.0.0.1:7890 -A 'HermesArtArchive/1.0' https://api.github.com/repos/<owner>/<repo>` 读 `stargazers_count` / `forks_count` / `license.spdx_id` / `created_at`；owner/repo 不确定先用 web_search 定位。台账写「某日读：Star N、Fork M」，再和口播数字对照——核实到的比口播更值钱。
+- **口播里的项目成绩回官方 API 核，不照抄。** 视频说「XX 突破 N 万 Star」时：`curl -x http://127.0.0.1:7890 -A 'HermesArtArchive/1.0' https://api.github.com/repos/<owner>/<repo>` 读 `stargazers_count` / `forks_count` / `license.spdx_id` / `created_at`；owner/repo 不确定先用 web_search 定位。台账写「某日读：Star N、Fork M」，再和口播数字对照——核实到的比口播更值钱。录屏里的星数常是旧截图（实测视频画面 3.8k、当天 API 已 11 万），一律以 API 为准并在台账注明「视频画面显示 X，实际 Y」。

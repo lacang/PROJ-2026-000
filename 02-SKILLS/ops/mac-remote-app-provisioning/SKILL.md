@@ -1,0 +1,76 @@
+---
+name: mac-remote-app-provisioning
+description: Use when 通过 SSH 给 Mac 桌面 App 配模型/权限/自启（无人值守，锁屏也能配）。
+version: 1.0.0
+author: Hermes Agent
+license: MIT
+metadata:
+  hermes:
+    tags: [mac, ssh, defaults, keychain, tcc, launchagent]
+---
+
+# 通过 SSH 给 Mac 桌面 App 配模型、权限、自启
+
+## When to Use
+
+- 用户说「把 Mac 上那个 App 配好」而人不在屏幕前
+- 要给第三方桌面 App 换模型、填 API key、开屏幕录制 / 辅助功能 / 麦克风 / 语音识别权限、设开机自启
+- App 带 doctor / status 自检命令，可以自证配置生效
+
+## 铁律
+
+- **先回一句再开工**：用户等一两分钟就会急。接到活先回「正在配，几分钟」再开始 ssh 探测；连续多轮探测时每隔几轮插一句进度，别一串工具调用闷头跑到底再说话。报进度要报**分段结论**（如「热键已确认、卡在识别」），只说「在查」「在测」等于没说，用户会当成你什么都没干。
+- **配置存在 ≠ 生效**：每改一处都用 App 自带 doctor/status 或真实调用验证（用 App 自己的 provider 代码发一次最小请求），再回话。
+- **锁屏时别跟屏幕较劲**：login keychain 是锁的，合成键盘/鼠标事件被 lock screen 的 secure input 吞掉（osascript keystroke、CGEvent 都试不通，试 1 次不成就停）。判锁屏：`ioreg -n Root -d1 -a | grep -A1 CGSSessionScreenIsLocked`。
+- **锁屏下要让 App 拿到 key**：把后端/helper 做成 LaunchAgent，key 放 `EnvironmentVariables`（plist chmod 600），App 设成连外部后端（如 `autoStartBrain=false`），不依赖 keychain。
+- 凭据不进命令行参数、不回显：key 先落本地文件再 scp，用完 rm。
+
+## 流程
+
+### 1. 摸清 App 怎么读配置
+
+`defaults read <bundle id>`、`~/.config/<app>/config.toml`、`~/Library/Application Support/<app>`，有源码就 grep `UserDefaults` / `forKey:` / `Keychain` / `config.py`。别猜键名。
+
+### 2. 写配置
+
+- defaults 写 Codable 结构体要写 JSON Data：python `json.dumps(obj, separators=(',',':')).encode().hex()`，再 `defaults write <bundle> <key> -data <hex>`。先读编码器的 CodingKeys 确认字段名和可选字段语义（比如缺 key 走默认值、显式 null 才是关）。
+- OpenAI 兼容客户端接 Ark：`provider = "deepseek:<model-id>"` + `[base_urls]` 里 `deepseek = "https://ark.cn-beijing.volces.com/api/v3"`；模型 id 带日期后缀。
+- 改完 `pkill -f "<App>.app/Contents/MacOS"` 再 `open <App>`（走 LaunchServices 的 GUI 会话），别直接跑二进制（那在 ssh 会话里，TCC/keychain 上下文不同）。
+
+### 3. keychain（只在解锁时有意义）
+
+`security unlock-keychain -p <pw> ~/Library/Keychains/login.keychain-db` 的解锁只跟当前 ssh 会话绑定，会话一断 keychain 又锁上；`security add-generic-password` 写进去的条目 App 在锁屏时读不到。锁屏时一律走 LaunchAgent 注入 env 的路线。
+
+### 4. LaunchAgent 常驻后端
+
+- plist 放 `~/Library/LaunchAgents/`，**chmod 600**（里面有 key），`RunAtLoad` + `KeepAlive`。
+- 装载：`launchctl bootout gui/$(id -u)/<label> 2>/dev/null; launchctl bootstrap gui/$(id -u) <plist>`；验证：`launchctl list | grep <label>`、tail 日志、`lsof -nP -iTCP:<port> | grep ESTABLISHED`（应看到 App 和后端各一条连接）。
+- **LaunchAgent 后端和 App 自启后端互斥**（Freefall 这类带 ownerToken 的 App）：设了 `autoStartBrain=true` 就让 App 自己起 brain，必须 `bootout` 并把 plist 改名 `.disabled`；否则登录时 LaunchAgent 先占了端口，App 当它是外来监听直接拒连。反过来要常驻就用 `autoStartBrain=false` 连外部 brain。
+
+### 5. TCC 权限
+
+- 先跑 App 自检看缺哪几项。两张库：用户级 `~/Library/Application Support/com.apple.TCC/TCC.db`（Microphone、SpeechRecognition、ListenEvent）；系统级 `/Library/Application Support/com.apple.TCC/TCC.db`（Accessibility、ScreenCapture），系统级要 sudo（Mac 密码在 `<本机凭据文件>.md`，用 `sudo -S` 从 stdin 喂，别放命令行）。
+- **`csreq` 列不能为 NULL**：NULL 的行 tccd 直接忽略（写了也在库里，但 doctor 照样报缺）。复用 App 已有行的 csreq（哪怕是 auth_value=0 的拒绝行），没有就 `codesign -d -r- <app>` 取要求文本再 `csreq -r 文件 -b out` 生成。
+- **改完必须确认 tccd 换了 PID**：`killall tccd` 常静默无效，用 `sudo kill -9 $(pgrep -x tccd)`，再重启 App 看状态。
+- SQL、取 csreq、askpass 写法见 `references/tcc-grant.md`。
+- 需要用户在 GUI 里点开关/输密码的授权（系统扩展、DriverKit）不在 TCC 库里，走 `mac-gui-remote-control` 的坐标点击 + CGEvent 键盘。
+
+### 6. 验证
+
+- doctor 里缺的项消失；App↔后端 ESTABLISHED；用 App 自己的 provider 代码发最小请求拿到回复。
+- 语音：确认 App 在没有云端 STT key 时是否回退 Apple 本机语音（swiftc 小脚本查 `SFSpeechRecognizer.supportsOnDeviceRecognition`，中文 zh-CN 实测 true）。有回退就告诉用户不用开付费语音模型。
+
+## 坑
+
+- doctor 在 ssh shell 里跑会报 "API key not set"——那只是 shell 没 export，不代表后台 daemon 没 key；看 daemon 日志里 `uses DEEPSEEK_API_KEY, from this environment` 这类 note。
+- 系统库里有 `auth_value=0` 的旧行 = 之前被拒过，直接 update 成 2，别新插一行冲突。
+- 快捷键撞系统输入法（⌃Space）时，App 的自动挪位可能只在已有保存设置时才生效；用 defaults 写一份完整 JSON 设置显式改掉。**用户不会按组合键、要求「一个键」时，只有功能键（F1–F20）合法**（App 的 ShortcutRules 拒绝无强修饰键的普通键，加载时会静默重置回默认）：把 `companion.talk` 写成功能键码 + 空 modifiers，并 `defaults write NSGlobalDomain com.apple.keyboard.fnState -bool true` 让 F 键不按 fn 直接发码（亮度/音量键会因此要按 fn，要告知用户）；改完重启 App 读回 `companion` 确认没被重置。
+- `defaults write` 的数组/JSON 编码写错不会报错，读回 `defaults read` 核对。
+- **App 自启的 brain 不在 `open` 时起，等用户第一次按住说话键才起**：`open` 后 `lsof -nP -iTCP:8765 -sTCP:LISTEN` 空是正常，不是启动失败；确认 App 在跑用 `pgrep -fl Freefall`（`pgrep -f freefall` 小写匹配不到 `Freefall.app`）。
+- **`open -a ~/Applications/X.app` 不生效**（`-a` 接的是 App 名，不是路径）：用 `open ~/Applications/X.app` 或 `open -a Freefall`，开完 `pgrep -fl` 验证进程真在。
+
+## 参考
+
+- `references/tcc-grant.md` —— TCC 两张库的 SQL、csreq 取法、验证
+- `references/freefall.md` —— Freefall（ai.freefall.app）具体配置值、中文语音全套 defaults、两种 brain 模式、STT 链路与本地 shim 修法
+- `scripts/ark_stt_shim.py` —— 本机 OpenAI 兼容 `/v1/audio/transcriptions` shim，转发到方舟音频理解模型（Freefall 设 `stt = "openai-compatible:doubao-audio"` 指向它）

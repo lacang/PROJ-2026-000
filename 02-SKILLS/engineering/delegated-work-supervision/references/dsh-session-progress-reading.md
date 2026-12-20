@@ -58,6 +58,9 @@ for ln in lines[-80:]:
 - 判「跑完没」看最后一条事件：末行 `turn/end` 且 `data.reason.kind == "completed"` = 这轮正常收工，mtime 停在此后就是没在跑；末尾还停在 `step/start` 或在写 `assistant/message` 才是真在跑。
 - 判「是不是用了蜂群」：聚合事件 `type == "tool/call"` 的 `data.name` 计数——出现 `agent_teams_create` / `agent_teams_status` / `subagent` / `list_agents` / `wait_agent` / `send_message` 才是蜂群；只有 `bash`/`edit` 那是一个个串着干。同名工具包在 `@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-agent-team`。
 - 用户说「我今天拿蜂群跑了一个，现在应该也在跑吧」——先查最新会话的末事件与 mtime 再答，不要把「应该」当事实；跑完了就说跑完以及结论（哪一步收尾、多少门禁绿）。
+- **用户说「我刚发给 DSH 那条，好像截断了」**：找那次派单的会话（mtime 最近的几个里，首条 `user/message` 是口语长句的那个），把 `data.content` 拼出全文，报字数和结尾。语音转写会把词拆错（Cardputer 写成 Carpaccio、审计写成「审。G」），**错词不等于截断**；全文在、结尾有收束就不算截，如实说「收到全文，只是转写错词」。
+- 没 `zstd` 命令行、python 也没 `zstandard` 时，Node（v26）也自带：`require('zlib').zstdDecompressSync(fs.readFileSync(p)).toString('utf8')`，一行解压。
+- **看哪些会话是语音来的**：多个会话 mtime 相近、首条 `user/message` 是同一段口语长句，就是那次派单的多个子会话/重试；别把重复派单当成任务又跑了一遍。
 
 ## 递进：从「只读盯」到「让它接着弄」
 

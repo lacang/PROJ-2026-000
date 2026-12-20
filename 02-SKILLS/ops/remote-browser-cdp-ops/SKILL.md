@@ -151,6 +151,14 @@ Tailscale 生成 auth key 的实测要点：
 - 验证码只从用户口中拿，不猜、不落盘、不写进总结。
 - 只有登录态才可见的账号数据，只报用户问的那几个数字。
 
+## 坑：新版 Edge 拒绝在默认 profile 上开 CDP
+
+Edge 136+/159 的 `--remote-debugging-port` 在默认 user-data-dir 下不监听，stderr 写 `DevTools remote debugging requires a non-default data directory`。解法：把 `~/Library/Application Support/Microsoft Edge/Default`（去 Cache）和 `Local State` 拷到独立目录（如 `~/edge-cdp`），启动加 `--user-data-dir=$HOME/edge-cdp`。Mac 上 Edge 装在 `~/Applications/Microsoft Edge.app`（原 /Applications 里的没了，重装时官方 fwlink 给的是 .pkg，用 `pkgutil --expand-full` 解包拷 app），LaunchAgent `com.dashao.edge-cdp` 每 5 分钟探 9222 并拉起。
+
+## 坑：火山登录的二次验证弹窗
+
+账号密码登录后弹「需要额外认证」modal，输入框 `id=VerificatonCodeInput` 在 modal 里（`offsetParent` 可能是 null，按可见性过滤会漏）；用原生 value setter + `input` 事件填码，再点 modal 里的「好的」。手机收不到短信时找用户要 6 位码。登录后页面要等几秒才渲染出订阅列表，立即读正文会得到空壳。
+
 ## 参考
 
 - `references/site-login-channels.md`：各家站点实测的登录通道与判死结论，动手前先看一眼。

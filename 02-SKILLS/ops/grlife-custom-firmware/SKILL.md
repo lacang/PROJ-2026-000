@@ -29,6 +29,14 @@ metadata:
 - GRLife 非理光官方，刷机有风险；每轮都提醒用户先备份照片和机身文件。
 - 账号走邮箱验证码（无密码），不索要密码；本机取码通道已建好（邮箱 `~/.grlife_readmail.py`、短信 `~/.sms_code.py`），自己读码即可，别让用户本人念码、更别因为一时"收不到码"就停手。
 
+## 2026-12-20 v2.11.1 实测补充（Mac 没 python3 后的新走法）
+
+- **Mac 的 python3 可能没了**（xcode-select 报无 CLT，`/usr/bin/python3` 是空壳）。别再依赖 Mac 跑脚本：容器开 `ssh -N -L 19222:127.0.0.1:9222 mac` 隧道，容器内用 websocket-client 直连 Mac Edge 的 CDP（`/json` 里的 ws URL 是 127.0.0.1:9222，要换成 127.0.0.1:19222），osascript activate 用 `ssh mac` 调。驱动脚本在 `/opt/data/cache/scratch/grlife_build.py`（v2 等价）和 `grlife_v6.py`（ready 后点击/生成/下载）。
+- **登录态会掉**：grlife_session 是 session cookie，Edge 重启就没了（Network.getAllCookies 只剩 _ga）。重登：真实点击邮箱框输入 <示例邮箱> → 真实点击「发送验证码」等 10–20 秒（Turnstile）→ 容器 IMAP 读码（授权码已拷到 `<本机凭据文件>`，读码脚本 `read_grlife_mail.py`）→ 填 #otp 点「登录」→ 跳 account/devices.html 即成功。
+- **原厂 BIN 别拿刷机包里的**：`~/Desktop/GRLife-x.x.x-刷机文件/fwdc239b.bin` 是打过补丁的成品，导入会报「这不是本店支持的原厂固件」。正版 2.10 自己下 `https://www.ricoh-imaging.co.jp/resources/japan/support/download/digital/FIRMWARE/gr3_v210.zip`，SHA 应为 `d6a3c9c288d784080e7b283222ecdd8752adfeed6faa36dab44f73115354bfd4`（30,391,780 B）。
+- **ready 后推进**：v2 脚本的循环判断 `buildBtn != 'none'` 在 step03 永远为真（按钮存在但 dis），会跳过点击卡在 03。必须按 v5 的真实坐标点 `#planRailNext` 进 04；04 页的 `#buildFirmwareButton` 常在视口外（y≈927 > vh 671），先 scrollIntoView 再点。
+- 生成耗时这次约 280 秒（2.8.6 时 185 秒），等 blob 的超时要放宽到 8 分钟以上。
+
 ## 登录与人机验证（Turnstile）——动手前先判断
 **卡住先定位卡在哪一步，别把验证码当万能替罪羊。** 收码/登录 → 本机核验 → 生成 → 下载是四个独立环节；进了构建向导之后的卡顿（核验 blocked、生成不出包、下载没反应）与验证码/Turnstile 无关，别回头查邮箱、别反复让人收码。本机邮箱短信都能读，收码从来不是这套流程的卡点。
 
@@ -98,6 +106,7 @@ GRLife 用 Cloudflare Turnstile 守三个动作：**发邮箱验证码、构建�
 - 完整流程、"胶片库要重新下载"根因排查见 `references/sd-card-file-replacement.md`。
 
 ## 坑
+- **本地缓存的「原厂 BIN」先验来源与 sha256，别默认它就是原厂**：2026-12-20 构建 2.11.1 第一次失败，Mac 上存的 `fwdc239b.bin` 其实是打过补丁的成品，站点核验不认；从理光官网重下 2.10（sha256 与旧记录一致）才过。构建/刷机前先记来源 URL + sha256，来源不明的当改过的用。
 - 导入的官方 BIN 必须和相机当前固件版本一致；网站会校验机型和版本，不符就停。版本靠问用户，别从 GRLife 信息页猜（那里的 `vX.X` 是 GRLife 版本，不是理光底层版本）。用户纠正版本时按他说的换 BIN 重来，别用「能升级」当理由硬套高版本。
 - 构建页写「支持 2.10/2.20/2.21」只是能力列表，不代表任意版本混刷安全。
 - 核验通过后输入框回到「未选择文件」不是失败，是脚本主动清空；以校验卡片为准。
