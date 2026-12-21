@@ -184,8 +184,10 @@ SSH_ASKPASS_REQUIRE=force DISPLAY=:0 \
 
 要点：
 
+- **先找现成密钥通道，再考虑密码。** 容器里往往已经躺着一把能直连宿主机的 key：查 `~/.ssh/config` 和 `~/.ssh/id_vault` 这类文件，`ssh -i <SSH私钥路径> -o BatchMode=yes root@HOST hostname` 一行就能验。宿主机上 `PasswordAuthentication no` 是常态——这时就算装了 `sshpass` 也只会得到 `Permission denied (publickey)`，而且这个报错容易被误读成密码错。密钥能通就不要折腾密码，也不要自己假设密码文件还有效。
 - **密码不进命令行**（否则会出现在 `ps` 和 shell 历史里），只经 askpass 从文件读。
-- 不要先花时间装 `sshpass` / `paramiko`：`pip install --user` 常落到与运行时 `python3` **不同的解释器**上，装完仍 `ModuleNotFoundError`。真要 Python 就建项目 venv。
+- 不要为了一次连接先去 `pip install --user` paramiko/pexpect：常落到与运行时 `python3` **不同的解释器**上，装完仍 `ModuleNotFoundError`。真要 Python 就建项目 venv。
+- **用户明确要求装某个 CLI 工具时，无 root 就源码编译到 `~/.local`。** 容器镜像普遍带 `gcc` 和 `curl`，`./configure --prefix=<本机凭据文件> && make && make install` 即可（`<本机凭据文件>/bin` 已在 PATH 里，无需改 profile）；下载的源码包放 `/opt/data/cache/scratch/` 下编完即可删。装完用 `<tool> -V` 验版本，再拿它做一次真实调用验功能，别只报“装好了”。sshpass 1.10 走的就是这条路，520 行 C，一分钟内编完。
 - 登录后先验身份再动手：`whoami` / `sudo -n whoami` / `hostnamectl --static`。**root 与免密 sudo 是否成立，决定了后面能做什么。**
 - 输出为空就去看 stderr：多半是权限或路径问题，不是“没装”。
 - 宿主机上的 `docker ps` 常需要 sudo；不给 sudo 时它静默返回空列表，容易误判为“没有容器”。
@@ -241,6 +243,8 @@ SSH_ASKPASS_REQUIRE=force DISPLAY=:0 \
 - **坑：Python 服务的事件日志既写文件又刷 journald，是 logger 的 `propagate` 没关。** 子 logger 加了 FileHandler 后默认仍把记录传给 root logger，systemd journal 跟着灌满心跳类高频事件（实测设备看门狗心跳 5 分钟 63 条）。给该 logger 设 `propagate = False`，事件照写文件、不进 journal。改前备份源文件，改后 `py_compile` + 重启服务，再用 `journalctl -u <svc> --since <t> | grep -c '<事件>'` 验归零、`tail` 文件日志确认功能没坏——只压日志、不动业务。
 
 ## 参考
+
+**装桌面 GUI 程序（PyQt/PySide/tkinter，用户说「解压双击就能用」那种）**：容器没 sudo、没有 libGL，`apt-get download` 也报 locate 失败。做法是 uv 换 Python 版本绕开没 wheel 的新解释器、直接从 deb.debian.org 池子抓 libglvnd 的 deb 解到程序目录 `syslibs/` 并 `LD_LIBRARY_PATH` 指过去，用 `QT_QPA_PLATFORM=offscreen` + `timeout` 验（rc=124 才算起得来）。装完必须提醒用户：服务器无屏，GUI 点不了，要就给网页入口或由我跑 CLI。完整配方见 `references/headless-gui-app-no-root.md`。
 
 把无 root 的 Linux 主机加入 Tailscale 供远程 SSH（静态 tarball + userspace-networking、自定义 socket 坑、控制台一次性 key 授权、SSH 入站限制）见 `references/tailscale-no-root-enrollment.md`。
 

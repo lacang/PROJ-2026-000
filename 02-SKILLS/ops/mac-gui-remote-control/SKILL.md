@@ -88,8 +88,27 @@ ssh mac 'osascript -e "tell application \"System Events\" to key code 36"'
 - 系统提示框（UserNotificationCenter）的按钮能直接 AX 点：`tell (first application process whose name is "UserNotificationCenter") to click button "允许" of window 1`；先 `get name of every button of window 1` 看按钮名。
 - **用户可能正在用这台 Mac**：点之前先 `osascript -e 'tell application "System Events" to get name of first application process whose frontmost is true'`，不是目标 App 就别盲点（会点到他的浏览器/文档里）。
 
+## Electron 桌面 App 的优先路线：CDP `--remote-debugging-port`，不是坐标点击
+
+坐标点不准、AX 枚举返回空（Electron 常见）时，直接用 Chromium 调试端口读 DOM / 点按钮 / 在页面里发 fetch：
+
+```bash
+# 必须以带参数方式重启；确认旧进程退干净（用 pgrep 取 PID，别用 pkill -f 带 bin 路径的串）
+kill $(pgrep -f "<App>.app/Contents/MacOS/<bin>" | head -1); sleep 2
+open -na "<App>" --args --remote-debugging-port=9223; sleep 10
+curl -s http://127.0.0.1:9223/json   # 拿 webSocketDebuggerUrl
+```
+
+- 用 App 自带 node（`"<App>.app/Contents/Resources/runtime/bin/node"`，node 22 有全局 `WebSocket`）跑一个小脚本：`ws.onopen → send {id:1, method:'Runtime.evaluate', params:{expression, returnByValue:true, awaitPromise:true}}`。现成脚本 `scripts/cdp_eval.js`（参数 `<wsUrl> <表达式 | @文件>`，打印返回值的 JSON，异常退出非 0）：`PATH="$R/bin:$PATH" node /tmp/cdp_eval.js "$WS" @/tmp/expr.js`。
+- **表达式走文件传递**：脚本支持 `@/tmp/expr.js` 读文件，本地 heredoc 写好再 `base64` 过去 `base64 -D > file`。ssh 命令里塞多层引号 + 换行的 JS 十次有八次被 shell 吃掉（`unexpected EOF while looking for matching`）。
+- 读状态用 `document.body.innerText` + `[...document.querySelectorAll('button')].map(b=>b.innerText)`，点按钮用 `el.closest('button').click()`——比 CGEvent 坐标靠谱，也不受窗口焦点影响。
+- 页面内 `fetch('/api/...')` 走 App 自己的协议处理器，认证自动带上：能直接调插件管理 API，不必逆向 auth token（本机 curl 127.0.0.1:端口的 HTTP 入口是要 401 的）。
+- **`vision_analyze` 对密集中文桌面截图会胡编**（会把侧栏菜单读成浏览器标签、报出不存在的应用名）：判断界面状态优先用 DOM 文本 / AX 名单，vision 只用于粗定位，和 DOM 结论冲突时信 DOM。
+- 干完把 App 按正常方式重开（不带调试端口），别把 `--remote-debugging-port` 留在用户机器上。
+
 ## 坑
 
+- **`pkill -f "<App>.app/Contents/MacOS/..."` 会误杀执行它的那条 ssh shell / 被终端守卫生成 exit 1**：命令行里含有同一串字符串。改成 `kill $(pgrep -f "..." | head -1)`，核实 `pgrep | wc -l` 归零再启。
 - **Mac 锁屏时合成键鼠事件被吞，别反复试**：lock screen 走 secure input，`osascript keystroke` 和 CGEvent 点击/键盘都进不去，试 1 次不成就停。判锁屏 `ioreg -n Root -d1 -a | grep -A1 CGSSessionScreenIsLocked`。锁屏下的配置类活（填 key、开权限、设自启）改走 `mac-remote-app-provisioning` 的无人值守路线，别等解锁。
 - **原生 App 的自绘按钮（如照片的「全部删除」「恢复」）不吃 System Events 合成点击**：`click e` 会返回 "clicked X" 却根本没触发，必须截图确认界面真的变了，别信 `click` 的返回文字。合成键盘（如 `key code 51` 删除）在窗口没拿到真键盘焦点时同样落空。可靠替代：走菜单栏 `click menu item ... of menu 1 of menu bar item ...`（菜单项响应合成点击），或点弹出确认框里的标准 AXButton——**系统标准对话框的按钮能点，App 自绘的不能**。
 - **别遍历 `entire contents of window` 逐个读属性找输入框**：Electron（DSH）上这会在 120s 超时——`entire contents` 本身就慢，再对每个 AXTextArea 读 position/size/value 直接卡死。按截图坐标准确点击，或光标已在框里就直接粘贴。

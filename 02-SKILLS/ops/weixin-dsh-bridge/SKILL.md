@@ -75,6 +75,7 @@ description: Use when 用户想在微信跟 DSH 对话或消息以 /d 开头。�
 ## iOS/移动端入口（2026-12-01 更新）
 - **官方 DSH Mobile App 真实存在，能连服务器侧大肥鱼**：截图里那种就是官方 App（副标题"手机远程操作 DeepSeek Harness"）。它走"手动输入地址+口令"可连到**服务器上的 `dsh web` + `@dsh-mobile/mobile-remote` 插件**（不是电脑桌面版、不需要扫码、不需要付费中继），2026-12-01 端到端验证大肥鱼回复通过。完整服务端配方、nginx 反代、三个 location、bootstrap 公网地址、真机踩坑见 `dsh-mobile-app-connect` 技能。此前"官方没有 iOS App / 第三方插件不适用"的旧结论已作废。
 - 微信会话本身就是移动端入口；`/chat/` 手机浏览器聊天页 HTTP 401（认证门，活着）；`/talk/health` HTTP 200。
+- **给 DSH 派任务默认走网关，不直起 `dsh headless`**（用户 2026-12-21 定）：「进行中」状态只认 `dsh web` 网关登记的 `live` 会话，直起 headless 的会话在 App 列表里是 `live:false`。网关会话 API（`/m/api/sessions` 列表 + `POST /sessions` / `POST /send`，`x-mobile-token` 头）的实测字段与要点见 `references/headless-io-and-gateway.md` 的「派单走网关」节。
 - DSH 网页 `/dsh/` HTTP 401（活着）；微信里用 `/d 前缀` 走桥接。
 
 ## 走桥接的 token 账（用户问过是否双倍）

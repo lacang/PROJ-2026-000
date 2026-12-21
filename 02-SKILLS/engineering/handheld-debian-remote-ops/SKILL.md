@@ -29,6 +29,18 @@ metadata:
 - scp 同理：先 scp 到 Mac，再从 Mac 发：`ssh mac 'scp -i ~/.ssh/cardputer_zero_ed25519 <file> admin@192.168.31.235:/home/admin/'`。
 - **大文件绝不进掌机 `/tmp`**：它是独立 tmpfs，只有约 177M，塞满后 rsync 续传和 tar 解压都报 `No space left on device`，而根分区 `df -h /` 还有 21G。一律放 `/home/admin/`，装完再删。
 
+## 给掌机开通免密 key + alias（把访问权交给 DSH 等同一台机上的别的会话）
+
+掌机只开了密码登录、要把它交给另一个会话（服务器 DSH / 子代理）时，别把密码写进任务书，给它配一把 key + 一个 `ssh <alias>`：
+
+1. `ssh-keygen -t ed25519 -f <本机凭据文件>/id_zero -N "" -C "<用途标签>"`。
+2. 用 SSH_ASKPASS 密码通道装公钥，**追加不覆盖**（`authorized_keys` 里原有的 key 别删）：先 `ssh ... 'cat > /tmp/id_zero.pub' < id_zero.pub`，再 `ssh ... 'bash -s' < install.sh`，install.sh 里 `mkdir -p ~/.ssh && chmod 700 ~/.ssh; touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys; grep -qF "$PUB" ~/.ssh/authorized_keys || echo "$PUB" >> ~/.ssh/authorized_keys`（`$PUB` 从 `/tmp/id_zero.pub` 读）。
+3. 在 `<本机凭据文件>/config` 追加 `Host zero` 块：`HostName <tailnet IP>`、`User admin`、`IdentityFile <本机凭据文件>/id_zero`、`IdentitiesOnly yes`、`StrictHostKeyChecking no`、`UserKnownHostsFile /dev/null`、`ConnectTimeout 30`、`ServerAliveInterval 15`、`ServerAliveCountMax 3`。
+4. 验收：`ssh -o BatchMode=yes zero 'hostname; id -un; sudo -n true && echo SUDO_OK'`，应回 `GrayX / admin / SUDO_OK`。
+
+- **OpenSSH 按 passwd 里的家目录找 `~/.ssh`，不认 `$HOME` 环境变量**：本容器 `getent passwd hermes` 家目录是 `/opt/data`，所以即使 `HOME=/opt/data/home`，ssh 仍读 `<本机凭据文件>/config`；把 config 写到 `/opt/data/home/.ssh/` 会被完全忽略（`ssh zero` 报 `Could not resolve hostname`）。写完用 `ssh -G <alias> | grep -E '^(hostname|user|identityfile)'` 确认真的读进去了。key/config 权限 600，目录 700。
+- 同一个 Unix 用户（hermes）的所有会话（Hermes 主会话、服务器 DSH 的 bash 工具）读同一份 `<本机凭据文件>/config`，配一次两边都能 `ssh zero`；目标机 `sudo -n` 免密即可直接装包/重启服务。
+
 ## 从仓库取成品制品（GitHub）
 - `raw.githubusercontent.com` 直连会超时（60s / 0 字节）。两可靠通道：给 curl 加 `--proxy http://127.0.0.1:7890`；或走 GitHub API contents 端点拿 `content` 的 base64 再解码。两条路取到同一哈希更稳。
 - 聊天窗口发来的附件**不等于仓库真包**。先 `sha256sum` 对比仓库的 SHA256SUMS，再看魔数 `od -A x -t x1z -N 8`（deb 必须是 `21 3c 61 72 63 68 3e` = `!<arch>`）。哈希不符或魔数乱码就是坏包：别装、别信"我核对过两份一致"，以仓库校验过的那份为准。
@@ -76,7 +88,7 @@ metadata:
 
 - 可复制的完整配方见 `references/deb-install-and-repair.md`。
 - 往模拟器灌游戏（GBA/ROM）见 `references/game-rom-loading.md`。
-- 调整熄屏/休眠/充电保持唤醒见 `references/power-management.md`。
+- 调整熄屏/休眠/充电保持唤醒，以及按电源键后黑屏/回不到 APP 选择页（powerfail-suo 根分区只读）见 `references/power-management.md`。
 - 真机实测 GUI 应用（看画面 + 测交互：lab/debug 通道、直读 fb0、uinput 注入、截图验收）见 `references/gui-app-live-testing.md`。
 - 配置全局代理 / 翻墙（czproxy 自带 mihomo + 订阅链接，先验证后开 TUN）见 `references/proxy-setup.md`。
 - 给掌机应用导入登录态（如 ZeroTube 的 YouTube cookies.txt）见 `references/app-cookies.md`。

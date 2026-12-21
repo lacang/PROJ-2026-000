@@ -21,6 +21,18 @@ topic: 不花 TikHub 费用，从用户自己的登录态页面读全一条抖�
 - 刷推荐流：`... douyin feed`（刷出来的是推荐页，**目标视频多半不在其中**；已拿到具体分享链接时别指望 feed 能刷到它，直接 `comments --vid` + 浏览器页面读正文）。
 - **报 `patchright` 缺失时不要 pip install 进当前 venv**：脚本配置（`feiyu.config.json`）用固定解释器 `/usr/local/bin/python3`，它不加载 venv 的 site-packages；`python3 -m pip install` 也常因 venv 无 pip 失败。正解是找已装 patchright 的用户 site-packages（实测 `<本机凭据文件>/lib/python3.*/site-packages`），用 `PYTHONPATH=<该目录>` 显式注入，先用 `PYTHONPATH=<该目录> /usr/local/bin/python3 -c "import patchright"` 验证再跑。别改全局配置，按调用注入即可。
 
+## 免登录 curl 通道（只要文案、互动数据、评论、mp4）
+
+不需要浏览器登录态，几条 curl 就能拿全单条视频的基础数据（页面被匿名强制登录拦时，这条也常能通）：
+
+1. 解析短链：`curl -s -m 15 -o /dev/null -w "%{url_effective}\n" -L 'https://v.douyin.com/xxx/' -A '<iPhone UA>'` → URL 里带 `/share/video/<aweme_id>`。
+2. 分享页 JSON：`curl -s -m 20 -L "https://www.iesdouyin.com/share/video/<aweme_id>/" -A '<iPhone UA>'`，正则 `_ROUTER_DATA\s*=\s*(\{.*?\})</script>` 取 JSON，遍历找带 `aweme_id` 和 `video` 的节点：`desc`（标题文案）、`author.nickname`、`statistics`（`digg_count/comment_count/share_count/collect_count`）、`create_time`、`video.duration`（毫秒）、`video.play_addr.url_list[0]`。
+3. 评论：`curl -s -m 20 "https://www.iesdouyin.com/web/api/v2/comment/list/?aweme_id=<aweme_id>&cursor=0&count=50" -A '<iPhone UA>'`，读 `comments[].text / digg_count / user.nickname`（`count=50` 也常只回 10 条，正常）。
+4. 下载 mp4：`curl -sL -m 60 "<play_addr.url_list[0]>" -A '<iPhone UA>' -o v.mp4`（playwm 带水印，25 秒约 6–7 MB，`ffprobe` 验时长）。
+5. 抽帧：`ffmpeg -v error -y -i v.mp4 -vf "fps=1/2.5,scale=640:-1" f_%02d.png`，再 `ffmpeg -v error -y -i f_%02d.png -filter_complex tile=4x3 -frames:v 1 sheet.png` 一张联络图送 `vision_analyze`。
+
+**什么时候用这条通道：文案和评论都没点名项目时。** 录屏里只要闪过 GitHub 页，联络图上就能读出仓库名和当时的星数；vision 报出的拼写常不准，拿它在 GitHub search API 里搜，凭星数/许可/描述对回唯一仓库，再 `GET https://api.github.com/repos/<owner>/<repo>` 和 README 拿最低配置（vCPU/内存/Docker 之类）。视频画面里的星数是旧数，台账写「视频画面 X，查时 Y」。
+
 ## 步骤（顺序固定）
 
 1. **解析短链**：`new_tab('https://v.douyin.com/xxx/')` → `wait_for_load()` → `js('location.href')`。

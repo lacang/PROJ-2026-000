@@ -1,6 +1,6 @@
 # Zero 应用显示名 → 包名（APPLaunch 菜单）
 
-对照方法：读 `/usr/share/APPLaunch/applications/*.desktop` 的 `Name=`（这些 desktop 不归包管，`dpkg -S` 查不到）；`dpkg -l | grep <关键字>` 也能按 Description 搜。
+对照方法：读 `/usr/share/APPLaunch/applications/*.desktop` 的 `Name=`（多数 desktop 不归包管，`dpkg -S` 查不到，少数包自带）；`dpkg -l | grep <关键字>` 也能按 Description 搜。
 
 | 菜单名 | 包名 | 说明 |
 |---|---|---|
@@ -39,3 +39,9 @@
 用户已从菜单删掉：teevee、cybercam、czcam、cyber-eye、zeroremote、clawputer、qigua、cardshot、sparrow、tailzero、voice-input、cardputer-pinyin、tinyhermes、frame、zero-browser。剩下的别主动推荐这几个。
 
 最近一次清理又删：tianshu-zero（旧天枢）、cardtube、cardputer-zero-iptv、streamplayer、tyrell-video、lofibox-cardputer-zero、cpzcat、airkeys-zero、zerogotchi、zerokiwix。菜单剩 28 个，爸爸点名要留的：proj-2026-117（他的钦天/罗盘项目，菜单名「117」）、qintian-zero、tianshu-zero-next、cardbili、m5cardputerzero-music、flightzero、planes-overhead、m5cardputerzero-piano、z-pet、m5cardputerzero-recorder、zerosky。
+
+再删：工具箱（pocket-zero-tools）、口袋鱼缸（pocketfish）——爸爸点名删的，别装回；两者是 dpkg 包，`dpkg -P` 会连带删 `.desktop`。
+
+手动补装的预装应用（不归 dpkg，purge 别的包不会带回来）：计算器（`/usr/share/APPLaunch/bin/M5CardputerZero-Calculator` + `applications/calculator.desktop`，Name 中文、Exec 绝对路径、Icon=share/images/calculator.png），中文版二进制在 `/opt/data/cache/scratch/hanhua/out/`。
+
+菜单体检用 `scripts/zero_menu_audit.sh`（逐条查 .desktop 的 Exec 存在性，相对路径按 /usr/share/APPLaunch 解析；`pocketfish.desktop` 的 Exec 原本就是相对路径 `bin/M5CardputerZero-PocketFish`，能解析不算坏）。

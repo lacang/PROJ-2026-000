@@ -1,7 +1,7 @@
 ---
 name: mac-remote-app-provisioning
-description: Use when 通过 SSH 给 Mac 桌面 App 配模型/权限/自启（无人值守，锁屏也能配）。
-version: 1.0.0
+description: Use when 通过 SSH 给 Mac 桌面 App 配模型/权限/自启或升级桌面 App 与 CLI。
+version: 1.1.0
 author: Hermes Agent
 license: MIT
 metadata:
@@ -59,6 +59,14 @@ metadata:
 
 - doctor 里缺的项消失；App↔后端 ESTABLISHED；用 App 自己的 provider 代码发最小请求拿到回复。
 - 语音：确认 App 在没有云端 STT key 时是否回退 Apple 本机语音（swiftc 小脚本查 `SFSpeechRecognizer.supportsOnDeviceRecognition`，中文 zh-CN 实测 true）。有回退就告诉用户不用开付费语音模型。
+
+### 7. 升级 Mac 上的 App / CLI（SSH，无人值守）
+
+- **先查最新版**（在服务器上查 npm 即可）：`npm view @deepseek-ai/dsh version`、`npm view @openai/codex version`。
+- **DSH 桌面端（Intel Mac）**：官方 `download.deepseek.com` 的 DMG 只有 Apple Silicon；Intel 机用社区构建 `github.com/coldmountein/deepseek-harness-intel` 的 releases（`/releases/latest` 里取 `deepseek-harness-*-mac-x64-unsigned.dmg`，名字带 unsigned）。装法：`defaults read "/Applications/DeepSeek Harness.app/Contents/Info.plist" CFBundleShortVersionString` 读现版 → `ditto -c -k --keepParent` 把旧 App 备份成 zip 到 `~/dsh-upgrade-backup-<日期>/` → `pkill -f "DeepSeek Harness"` → `hdiutil attach -nobrowse` → 删旧 App、`cp -Rp` 新的 → `xattr -dr com.apple.quarantine` + `codesign --force --deep --sign -` → `hdiutil detach`。用户数据在 `~/.dsh/`（profiles: desktop/headless/web）不在 App 包里，换 App 不动配置。
+- **Codex CLI**：Mac 上没有 node/npm，`codex` 是独立二进制：`/usr/local/bin/codex` 和 `~/.local/bin/codex` 都是指向 `~/.local/libexec/codex/<版本>/bin/codex` 的软链。升级从 GitHub release 下 `openai/codex` 标签 `rust-v<版本>` 的 `codex-x86_64-apple-darwin.tar.gz`（Intel）→ 解包出 `codex` → 复制到 `~/.local/libexec/codex/<新版本>/bin/codex` → 改两条软链 → `xattr -dr com.apple.quarantine`。
+- **验收**：`defaults read <Info.plist> CFBundleShortVersionString` 和 `/usr/local/bin/codex --version` 都等于目标版本号才算完；后台装完记得 `open -a "DeepSeek Harness"` 把 App 拉起来。
+- 下载大文件（DMG 300MB+、tar.gz 130MB+）加 `curl -fL --retry 3`，整个流程放后台跑，别占对话。
 
 ## 坑
 

@@ -15,9 +15,43 @@ metadata:
 ## When to Use / 何时用
 用户要在自己手机装官方 DSH Mobile App，连**服务器侧**的大肥鱼（不是电脑桌面版）。
 
+## Mac 桌面版 DSH（0.3.x）连手机：插件 dsh-mobile
+
+用户要的是「我电脑上的 DSH 也能连手机」，别套下面服务器那套 nginx/3082 方案——0.3.0 起的桌面端有现成插件，局域网扫码即可，不用公网反代。
+
+1. **装插件（用 bundle 里的 CLI，Mac 上没有全局 dsh）**
+
+   ```bash
+   R="/Applications/DeepSeek Harness.app/Contents/Resources/runtime"
+   export DSH_DESKTOP_NODE_EXECUTABLE="/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness"
+   PATH="$R/bin:$PATH" "$R/cli/bin/dsh" plugin --profile desktop add dsh-mobile@latest dshmarket@latest dsh-plugin-wallpaper-engine@latest
+   ```
+
+   - 插件管理器会因**已装的旧插件不兼容新版桌面端**而整体拒装；把 dshmarket、wallpaper-engine 一起写进同一条 `add ... @latest` 升级掉就通过。校验：`~/.dsh/profiles/desktop/node_modules/dsh-mobile` 存在 + 重启后 `~/.dsh/mobile-access/logs/dsh-mobile.log` 有启动行。
+   - **关掉某插件**（用户嫌壁纸引擎吃资源）：`"$R/cli/bin/dsh" plugin --profile desktop remove <包名>`，删完重启 App 生效；恢复就 `add <包名>@latest` 装回来。验证别在启动瞬间采样（刚起 CPU 冲到 30%+ 是启动开销），等 20 秒再 `ps -Ao pcpu,comm | grep -i "DeepSeek Harness" | sort -nr | head`，稳定后掉到个位数才算真关掉。
+2. **开局域网**：重启 App → 侧栏底部「移动访问」→ 选「局域网」→ 选电脑当前网卡 → 「完成配置」→ **再重启一次 App**（界面会明说要重启，局域网访问才会自动开）。
+   - 第一次起 HTTPS 网关时 macOS 会弹「允许 DeepSeek Harness 查找本地网络中的设备？」，不点允许 3443 端口建连就超时。点法（系统对话框按钮能 AX 点）：`osascript -e 'tell application "System Events" to tell process "UserNotificationCenter" to click (first button of window 1 whose name is "允许")'`。
+   - 验证：`lsof -nP -iTCP:3443 -sTCP:LISTEN` 有 DeepSeek 监听，`curl -sk -m 8 -o /dev/null -w '%{http_code}' https://<Mac局域网IP>:3443/` 返 **401 = 正常**（自签证书 + 未配对）。
+3. **配对**：页面是 `https://<Mac局域网IP>:3443/mobile-access/pair#instance=…&token=…`（自签证书，iPhone Safari 提示「这个连接不是专用连接」要点继续）。
+   - **配对窗口默认只有约 2 分钟且一次性**，别自己提前生成 QR 图发给用户——让他自己在「移动访问」面板点「生成配对二维码」后马上扫，过期重点。
+   - 面板的按钮是 `span.dsh-mobile-control__trigger-label`（侧栏入口），点了弹层；弹层内容在某些状态下不在 `document.body.innerText` 里，别因为 innerText 没看到就以为没打开。
+   - Android 侧面板有内置 App 下载；iPhone 走 Safari 打开同一地址。
+
+### 不点坐标、直接调插件管理 API（CDP）
+界面上找不到入口/点了没反应时，最靠得住的是用 CDP 在页面上下文里 fetch（`dsh-app://app` 协议处理器会带认证，同源 fetch 直接通）：
+
+```bash
+# 重启 App 带调试端口（注意别用 pkill -f "<app bin>"，会匹配到自己那条 ssh 命令；用 pgrep 取 PID 再 kill）
+kill $(pgrep -f "DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness" | head -1); sleep 2
+open -na "DeepSeek Harness" --args --remote-debugging-port=9223; sleep 10
+curl -s http://127.0.0.1:9223/json | python3 -c 'import json,sys;print(json.load(sys.stdin)[0]["webSocketDebuggerUrl"])'
+```
+
+用 Mac 上的 node（App 自带，`PATH=$R/bin:$PATH`）连那个 ws 做 `Runtime.evaluate`：`GET /api/mobile-access/lan/setup` → `{running, origin, extensions}`；`POST /api/mobile-access/lan/pairing/open` 必须带 `headers:{'content-type':'application/json','x-dsh-mobile-web-admin':'same-origin-json'}`、body `'{}'` → `{token, appKey, pairUrl}`。`ttlMs` 超过插件默认上限会被拒（400 `invalid_request`），留空用默认即可。收工后按正常方式重启一次 App（不带 `--remote-debugging-port`）。
+
 ## 先分清连的是哪台电脑
 用户发「新增电脑」截图、或说「扫码」时，先确认他要连的是**服务器上的大肥鱼**还是**某台 Mac 上的桌面客户端 app**：
-- 社区 Intel macOS 桌面版（如 bgy8023 移植版）**没有** mobile-remote 插件、没有扫码配对入口。判断方法：解包 `Contents/Resources/app.asar` 搜 `claud.ing`/`mobile-remote`/`relay`，无命中即无此能力；其界面也只监听 loopback（如 `127.0.0.1:51763`），没有手机可达的桥。这条路走不通，别在桌面 app 里找扫码按钮，直接说明白。
+- 社区 Intel macOS 桌面版（如 bgy8023 移植版）**没有** mobile-remote 插件、没有扫码配对入口。判断方法：解包 `Contents/Resources/app.asar` 搜 `claud.ing`/`mobile-remote`/`relay`，无命中即无此能力；其界面也只监听 loopback（如 `127.0.0.1:51763`），没有手机可达的桥。这条路走不通，别在桌面 app 里找扫码按钮，直接说明白。（新版 0.3.x 桌面端是另一回事：插件市场里有 dsh-mobile，见下节。）
 - 免费、能真正连上的只有**服务器侧大肥鱼**手动地址+口令这条，见下。
 
 ## 先分清「DSH Web」指哪个
@@ -72,6 +106,21 @@ metadata:
 - **workspaceRegistry 被 root 属主 session 目录卡死**：sessions 根 `<本机凭据文件>/sessions/--opt-data--/` 正常全是 hermes:hermes；若混入 root:root 的 `session-*` 子目录（某处以 root 跑 dsh 留下），web 以 hermes 跑，扫到即 `EACCES scandir`，workspaceRegistry 起不来 → 建会话全 400。修法：先记录原属主备用，再从**宿主机路径**（容器内 `/opt/data` 是宿主机 `/opt/hermes-agent/data` 的 bind mount，容器内 hermes 用户改不动 root 目录）对那几个目录 `chown -R hermes:hermes`，重启 web，验证 diagnostics 三项变 True/True/ok 且 POST sessions 拿到 sessionId。只改属主、数据不动、可逆。
 - **重启 web 别用 `pkill -f 'dsh web --port 3080'`**：命令行里含同样字符串，pkill 会匹配到执行它的 bash 自己，把当前 shell SIGTERM，后续命令（含拉起）全部中断，web 没起来公网直接 502。用 `pkill -f '^node <本机凭据文件>/bin/dsh web --port 3080'`，或先 `pgrep` 取 PID 再 `kill`；杀完确认进程没了，立刻用改好的启动脚本拉起并轮询 bootstrap 到 200。
 
+### 另一个成因：`cordis.patch.yml` 的 `!!js` 表达式求值抛错，整条插件链 pending
+
+现象和上面一模一样（HTTP 401 照常应答、页面打得开，但会话建不了、正在跑的会话停在半截不动），只是 diagnostics 里不是 workspaceRegistry 倒，而是 `dsh-web.log` 末尾挂着一串 `pending (waiting for service …)`，从 `sandbox-policy`、`fs-sandbox`、`fs` 一路等到 `session-controller`。
+
+- 根因：`<本机凭据文件>/cordis.patch.yml` 里某个 `!!js` 表达式在当前 profile 下抛异常（实测 `ctx.headlessStartup?.additionalWritableRoots`——`headlessStartup` 只在 headless 模式注入，web profile 访问未注入的属性时 Cordis 上下文代理是 throw，不是返回 undefined）。一个插件的配置求值失败，会把它依赖的下游全部卡在 pending，注入给它的 hooks 也被摘掉（日志有 `… removed … without inject`），于是「进程活着、端口通、401 正常、实际什么都没法用」。
+- 判据：`grep -n 'pending (waiting for service\|without inject' /opt/data/cache/dsh-web.log | tail`。日志里第一个报错的插件才是源头，别去查 sessionController 本身。
+- 修法：可选服务一律用不会抛错的取值 `ctx.get('<服务名>')?.field ?? []`（`ctx.get()` 对未注入服务返回 undefined）。备份 `.bak-<时间戳>` 后改，`kill <旧 pid>` + `bash /opt/data/cache/start_dsh.sh` 重启，重启后 grep 日志确认没有新的 `pending` 行。
+- **坑：健康码和看门狗分辨不出这种病。** 401 只说明门禁在，不代表插件栈激活了；只看进程和端口码的看门狗会把它判成健康，用户那边就是干等。探活要加一条 `dsh-web.log` 里新出现 `pending (waiting for service` 的检查，或打 `/api/diagnostics` 看 `services.sessionController`。
+- **写 `!!js` 补丁前先问这个服务在这一档 profile 里有没有**：`?.` 挡不住 Cordis 代理的 throw，必须 `ctx.get()`。
+
+### 被中断的会话怎么确认、怎么接回去
+
+- 判「做到一半被打断」：用 node 解压 `session.v4.jsonl.zstd`，末尾是 `step/start` / `tool/call` 而没有后续 `assistant/message`，且文件 mtime 停在中断时刻——是被掐断，不是它自己在想。
+- 接回去：带 token 打开 DSH Web（公网入口不稳时用容器内 `http://172.17.0.2:3080/?token=<token>`，token 在 `<本机凭据文件>`）。首屏只有「Choose workspace」、没有会话列表，就是工作区没选对，先选 `/`（根工作区）再找那条会话。往输入框（`[contenteditable=true]`，类名带 `_input`）填一句「环境已修好，先核对现状再从断点继续」并点 `button[aria-label="Send message"]`——明确告诉它中断不是它的错，否则它会去重查根因、重复跑。发完再解压会话文件，看到新的 `step/start` 才算接上。
+
 ## App 反复显示「重连」（SSE 事务流反复断开）
 先当「传输层空闲超时」查，不是 App bug、也不是 DSH 插件 bug。分层探测：带 `x-mobile-token` 分别打公网 `/UkkchWUvsBMb/api/events`、`http://172.17.0.2:3082/m/api/events`、`http://127.0.0.1:3080/m/api/events`，用 Python raw socket 或 `curl -N -w 'closed after %{time_total}s\n'` 记「收到最后字节到 EOF 多久」。**EOF 是固定秒数（如 5.005s）且远小于心跳 25s → 某一跳有空闲读超时**，服务端心跳来不及救。
 - **已知根因：loopback 转发脚本带短超时**。`/opt/data/cache/loopback3080_forward.py`（补 mobile-remote 上游写死的 `127.0.0.1:3080`）里 `socket.create_connection(TARGET, timeout=5)` 的 timeout 留在 socket 上，5 秒没数据 `recv` 就超时抛错、pipe 退出把连接切了。修法：建连后立刻 `up.settimeout(None)`；脚本自 daemon（double-fork），kill 旧 PID 后直接 `python3 /opt/data/cache/loopback3080_forward.py` 即返回，`pgrep -af loopback3080_forward` 核实。修完用探针确认空闲 >15s 仍在线（修前必在 5.005s 断）。
@@ -97,6 +146,27 @@ metadata:
 - 官方 DSH 前端自带 `backdrop-filter`，同域 iframe 加载后 JS 注入 `style#no-blur`（`*{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}`）进 `frame.contentDocument.head`，load + 两次延时覆盖异步样式；不改官方资源、不走 nginx `sub_filter`。
 - **零毛玻璃是用户稳定偏好**：blur 拖内存、老机器发热，给这个用户做页面默认不用 `backdrop-filter`/毛玻璃卡片，用实色 + 实边框。
 - 完整配方与验收见 `references/workbench-page.md`。
+
+## 用户发来手机 App 截图：自己去服务器读那条会话，别问「这是什么」
+
+截图里的会话就是服务器 `<本机凭据文件>/sessions` 里的一条 DSH 会话，能直接读原文。
+
+- **标题 → 会话 id**：`<本机凭据文件>/mobile-remote/session-titles.json` 的 `entries`（同名标题可能多条：取 `updatedAt` 最新那条，再 `ls -lt` 会话目录按 mtime 确认谁还在写；文件 mtime 只有秒级、目录里还有 `session.lock`，别看花眼以为目录是空的）。
+- **正文**：`<本机凭据文件>/sessions/--opt-data--/<session-id>/session.jsonl.zstd`（zstd 压缩 jsonl；文件名形如 `session.v*.jsonl.zstd`，以目录里实际为准）。这台机没 `zstd` 命令、Python 也没装 `zstandard` → 用 node 自带 zlib 解：
+  ```bash
+  node -e "const z=require('zlib'),fs=require('fs');fs.writeFileSync('out.jsonl',z.zstdDecompressSync(fs.readFileSync(process.argv[1])))" <file.zstd>
+  ```
+- **判跑没跑完**：末尾有 `turn/end`（`runStatus.kind=completed`）就是这轮结束；最后一条 `assistant/message` 的 text 块就是它给用户的结论。`job/settled 详情不可用` 只是旧服务端没存详情，不是报错，别当故障去修。
+- 它结论里写的产物路径（`Written to: ...`）顺手 `ls -l` 核一下在不在、多大，再转述给用户。
+- **用户问「它现在在干什么、靠不靠谱」时的读法**：先看会话尾部的 `tool/call` 与 `job/registered` 的 label（就是它跑的命令原文），确认此刻在改哪个分支/文件；再看它落盘的状态——`<项目>-work/ledger/tasks.jsonl`（pending/in_progress/done）、`engineering/README.md` 的「当前进展 / 已执行验证」、`ledger/token-ledger-snapshot.tsv` 的 TOTAL 行（`uncached_input+output` 就是计费量，缓存读另算）、`reports/reviews/` 复核报告。靠谱与否看三条：报告是否给证据分档（跑过 / 只读代码 / 待真机）并敢自己判 No-Go；交叉复核有没有真驳回原结论（全盘 100% 确认反而要警惕）；剩下的闸门（真机私钥、真人盲测）是不是真够得着——够不着就如实说「最多交离线成绩单」，别说能上线。汇报用产物说人话：审计几路、复核几路、正在修哪几个 P0/P1、还差哪几个阶段，别贴工具行。
+
+## 手机屏上「一行行 list_agents / bash / job」能不能只显示人话
+
+那些行是 App 自己的「工具活动摘要」（插件 README：普通模式显示对话时间线 + 工具活动摘要，调试模式才展开原始参数/结果）；**渲染在 App 端，服务端 mobile-remote 插件没有开关**（`lib/config.js` 里没有 verbosity／display 类字段）。用户说「这些过程看不懂」时不要翻插件源码找开关、不要重启服务，给三条能落地的：
+- 先把事实用人话讲清：读那条会话的结论，告诉他做到哪、完了没有（见上一节）。
+- 想屏幕少堆行 → 改 DSH 自己的指令文件（**不是** `/opt/data/AGENTS.md`，那是 Hermes 的，DSH 明确不读）。真正生效的只有两处：用户级全局 `$DSH_HOME/AGENTS.md` = `<本机凭据文件>/AGENTS.md`（对所有 DSH 会话生效，包括手机端起的所有 session），以及项目级 `AGENTS.dsh.md` / `CLAUDE.dsh.md`（路径来自 `cordis.patch.yml` 的 `agent-instructions.instructionFileCandidates`）。在全局文件里加一节「手机屏幕只给人话」：只写结论和下一步、不列步骤不贴命令、多步并成一条命令、超 1 分钟的活先回一句再丢后台、详细结果写文件只给路径。新会话才吃到改动，旧会话不追溯。改完验证：解压一条改后新建的 `session.v*.jsonl.zstd`，grep 新加的标题短语能命中，才算真加载（此前那条会话里搜「工程执行体规范」就是判据）。
+- 想彻底只见人话 → 另做简洁手机页（`/ds/` 工作台那条路，只放进度与人话结果）。
+- **别把 DSH 会话跑的活说成 DSH 自己的规矩**：截图里那种「XX 体验审计」会话是 DSH 在服务器上执行的一条普通会话，审计对象是另一个项目；改 `<本机凭据文件>/AGENTS.md` 改的是 DSH 自己。回话时点明对象（「服务器 DSH 的全局规矩」）别混成被审计的产品名，也别把产品名说岔（名字以审计报告标题为准，先读文件再开口）。
 
 ## 维护
 - 后台 `dsh web` 可能留多个进程 / 迟到日志（输出旧地址 3080/3081/3082）；只要公网入口 200 + 大肥鱼能回话就是好的，别反复重启。

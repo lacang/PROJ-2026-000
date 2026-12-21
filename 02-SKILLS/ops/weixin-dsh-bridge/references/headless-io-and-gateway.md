@@ -47,6 +47,20 @@
 
 环境有全局代理时，访问 `127.0.0.1:<port>` 要加 `curl --noproxy '*'`，否则请求可能被代理劫持或超时，误判成网关挂了。
 
+## 派单走网关：让 DSH Mobile 显示「进行中」（用户 2026-12-21 定的默认通道）
+
+用户原话「你之后的任务走网关」。**独立起 `dsh headless` 的会话在手机 App 里不显示「进行中」**，因为 App 的状态取自 `dsh web` 网关登记的活动会话；直接 headless 只落磁盘会话。
+
+网关事实（已实测/已读源码）：
+
+- 进程：`dsh web --host 172.17.0.2 --port 3080 --no-open`（容器内）。根路径 `/` 返回 401（「dsh web authentication required」），业务接口在 mobile-remote 插件下：basePath 默认 `/m`，即 `http://127.0.0.1:3080/m/api`；请求头 `x-mobile-token: <token>`，token 文件 `<本机凭据文件>/mobile-remote/auth-token`（只读进变量，别回显）。
+- 实测通：`curl -s --noproxy '*' -H "x-mobile-token: $(cat <本机凭据文件>/mobile-remote/auth-token)" http://127.0.0.1:3080/m/api/sessions` → `{"ok":true,"sessions":[{id,cwd,live,title,lastActivity,...}]}`。`live:true` 就是 App 里的「进行中」，`live:false` 是休眠会话。
+- 读源码得来的接口（未端到端实跑过，第一次用完回读 `/m/api/sessions` 的 `live` 确认）：
+  - `POST /m/api/sessions`，body `{cwd, preset?, provider?, model?}`（provider/model 必须成对；不传走默认模型）→ 新建网关会话；
+  - `POST /m/api/send`，body `{sessionId, text}`（可选 `images`、`mode:"steer"`、`requestId`）→ 往会话发任务，休眠会话会自动 resume；会话不存在回 404 `session-not-found`。
+- 插件源码在 `<本机凭据文件>/profiles/web/node_modules/@dsh-mobile/mobile-remote/lib/`（`routes/sessions.js`、`routes/send.js`、`index.js`、`client.js`），接口变了以源码为准；`--noproxy '*'` 不能少。
+- 派大活（几十分钟的蜂群任务）时，网关路由是否会在 agent 回合结束时保持会话可续、并发是否同样受限，未实测；稳妥做法是先走网关建会话发任务，回读 `live` 与 `<本机凭据文件>/mobile-remote/session-activity.json` 确认它真在跑，再按需退回 `dsh headless`（并在回复里说明 App 里看不到进行中）。
+
 ## 公网入口现状（判断能否给 HTTPS/WSS 地址时的排查）
 
 用户不买域名时通常**没有**现成公网 HTTPS 域名。排查命令（在宿主机）：`ps -eo args | grep '[c]loudflared'`（临时隧道）、`ls /etc/cloudflared/ /root/.cloudflared/`（命名隧道配置）、`grep -rhi 'server_name' /etc/nginx/conf.d/`（全 `_` 即无 TLS 站点）、`ss -tlnp | grep ':443 '`（常被 sshd 占）。结论：这种配置下只有明文 `http://<公网IP>:80`，不是 WSS；设备若强制要 WSS 需另议。

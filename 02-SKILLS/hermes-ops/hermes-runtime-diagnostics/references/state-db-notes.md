@@ -113,6 +113,22 @@ for rowid, role, n, head in db.execute(
     print(rowid, role, n, (head or '').replace('\n', ' '))
 ```
 
+### 新会话里接一句没头没尾的追问（「为啥最长才 10 分钟」）——按内容反查上一次对话
+
+新开的 api/语音会话可能只有这一条消息，`sessions.json` 只是每会话的元数据（updated_at/token 数），查不到「上次说了什么」。真正的前文在 `state.db.messages`：按内容关键词、按 `timestamp` 倒序跨会话搜，命中的行会带 `session_id`，再去那个会话里看上下文。
+
+```python
+import sqlite3, time
+c = sqlite3.connect('file:/opt/data/state.db?mode=ro', uri=True)
+cut = time.time() - 6*3600                      # 先限时间窗，别全表扫 24MB 文本
+for ts, sid, role, head in c.execute(
+    "select timestamp, session_id, role, substr(content,1,300) from messages "
+    "where timestamp > ? and content like ? order by timestamp desc limit 15", (cut, '%关键词%')):
+    print(ts, sid, role, (head or '').replace('\n', ' '))
+```
+
+坑：① 关键词按用户原话里的词搜（中文带不带空格两种写法都试），搜不到就换数字/单位（`10 分钟` vs `10分钟` vs `十分钟`）；② 同一时间窗里会混进 `[CONTEXT COMPACTION — REFERENCE ONLY]` 摘要行和 tool 输出，用 `role in ('user','assistant')` 过滤；③ 上一次答复也可能是别的通道（语音、设备）说出、库里只有 `role='assistant'` 的空 content 行，这时以能找到的最近一条相关事实为准，别硬凑；④ 搜到主题后回到对应项目目录去核实事实，不要只凭会话片段答复。
+
 ## cron/executions.db —— 定时任务
 
 独立库：`$HERMES_HOME/cron/executions.db`，只有 `executions` 一张表。`select count(*) from executions` 返回 0 就是从未跑过任何任务；别把“配置里有 cron 段”当成“有定时任务在跑”。

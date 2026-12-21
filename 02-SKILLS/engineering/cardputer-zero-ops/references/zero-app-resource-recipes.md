@@ -27,3 +27,4 @@
 - 导入走 CLI，不用 UI：`cd /usr/share/APPLaunch/xianjian1-zero/app && python3 importer.py import ~/pal-data --confirm-owned-data`（拒绝 root、符号链接，只认顶层白名单名）。
 - 导入完必须再建运行副本，否则 App 里点开始会卡在 preflight：`python3 jobs.py prepare <profile目录> ~/.local/share/palzero-upstream /tmp/prep.json`（返回 `{"kind": "prepared"}`，session/ 下有 READY.json）。
 - 验收：`python3 importer.py status` 列出 `import-<id> IMPORTED_REQUIRES_PREFLIGHT 18 files`；然后 App 首页选「进度 1」→ Enter。
+- 不满屏/字小：游戏原版 320×200，屏是 320×170，默认等比例缩放后有效画面只占 272×170（字缩到 85%）。把 `~/.local/share/palzero-upstream/import-*/session/run/sdlpal.cfg` 里 `KeepAspectRatio=1` 改 0（`cp -p` 先备份），同时改模板 `/usr/share/APPLaunch/xianjian1-zero/app/runtime.py` 里的 `'KeepAspectRatio': '1'` → `'0'`（否则重导入/重建 session 后又变回去），`py_compile` 验，重进游戏生效。拉满后字宽约 +18%；字高提不了，游戏字库就是 16×16 位图。
