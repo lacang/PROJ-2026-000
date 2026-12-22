@@ -108,16 +108,22 @@ curl -s http://127.0.0.1:9223/json   # 拿 webSocketDebuggerUrl
 
 ## 坑
 
-- **`pkill -f "<App>.app/Contents/MacOS/..."` 会误杀执行它的那条 ssh shell / 被终端守卫生成 exit 1**：命令行里含有同一串字符串。改成 `kill $(pgrep -f "..." | head -1)`，核实 `pgrep | wc -l` 归零再启。
+- **用户说「你打开 X」时用 `open -a X` 开桌面 App，别在 Terminal 里敲同名命令行。** 桌面 App 与同名 CLI 往往是两样东西（Codex 桌面版是 `/Applications/ChatGPT.app`，bundle id `com.openai.codex`；`~/.local/bin/codex` 是命令行版）；用 `osascript ... tell Terminal to do script` 弹终端窗口会被当成错解（用户原话「命令行？？」）。先 `ls /Applications | grep -i` 找 App，`open -a` 后 `screencapture` 确认窗口真出来了（卡加载也算没出来）。
+ / 被终端守卫生成 exit 1**：命令行里含有同一串字符串。改成 `kill $(pgrep -f "..." | head -1)`，核实 `pgrep | wc -l` 归零再启。
 - **Mac 锁屏时合成键鼠事件被吞，别反复试**：lock screen 走 secure input，`osascript keystroke` 和 CGEvent 点击/键盘都进不去，试 1 次不成就停。判锁屏 `ioreg -n Root -d1 -a | grep -A1 CGSSessionScreenIsLocked`。锁屏下的配置类活（填 key、开权限、设自启）改走 `mac-remote-app-provisioning` 的无人值守路线，别等解锁。
 - **原生 App 的自绘按钮（如照片的「全部删除」「恢复」）不吃 System Events 合成点击**：`click e` 会返回 "clicked X" 却根本没触发，必须截图确认界面真的变了，别信 `click` 的返回文字。合成键盘（如 `key code 51` 删除）在窗口没拿到真键盘焦点时同样落空。可靠替代：走菜单栏 `click menu item ... of menu 1 of menu bar item ...`（菜单项响应合成点击），或点弹出确认框里的标准 AXButton——**系统标准对话框的按钮能点，App 自绘的不能**。
 - **别遍历 `entire contents of window` 逐个读属性找输入框**：Electron（DSH）上这会在 120s 超时——`entire contents` 本身就慢，再对每个 AXTextArea 读 position/size/value 直接卡死。按截图坐标准确点击，或光标已在框里就直接粘贴。
 - **ssh 里的 `pbcopy` 是静默死路**：写进去 `pbpaste` 读回 0 字节；文字一律用上面的 `osascript set the clipboard to`。
 - **System Events 的 `keystroke ... using command down`（粘贴）与 `key code 36`（回车）实测可用**，不必先起 CGEvent helper；受辅助功能授权影响的是普通 `click at` / `keystroke` 打字。
 - **打完的测试文字要清掉，不要发送**：验证完用 `/tmp/clicker cmdA` + `/tmp/clicker delete`（Delete 虚拟键 51）清空，再截图确认只剩占位提示。测试文字误发会真的给 App 派活、烧 token。键位：Cmd+A = 键 0 + `.maskCommand`，Delete = 51，Return = 36。
-- **点击前先确认前台窗口真是目标 App**：多台 Electron App（如 dsh 的 DeepSeek Harness、WorkBuddy）进程名都叫 `Electron`，`osascript ... get name of first application process whose frontmost is true` 只回 `Electron`，分不清。`activate` 目标后必须用截图看窗口标题/左上应用名确认，别对着另一个 App 的窗口点半天还以为在点目标。
+- **点击前先确认前台窗口真是目标 App**：多台 Electron App（如 dsh 的 DeepSeek Harness、WorkBuddy）进程名都叫 `Electron`，`osascript ... get name of first application process whose frontmost is true` 只回 `Electron`，分不清。`activate` 目标后必须用截图看窗口标题/左上应用名确认，别对着另一个 App 的窗口点半天还以为在点目标。`tell application "System Events" to click at {x,y}` 也不报错：点中的是前台 App 的控件，返回值会直接把那个控件（比如别的 App 的 radio group）念出来，要当心。
 - **坐标点击连着两次没命中就换路，别盲点**：Electron 自绘设置界面的像素→逻辑映射可能不稳，vision 报的按钮位置除以 2（或 4）都对不上。两次点不中先停下，改用键盘导航或 App 自带 CLI/RPC；配置类任务动手前先判断目标配置是否明文可写——加密存储（如 WorkBuddy 的 `models.json`）写文件是死路，点不中就别在两条死路上来回耗。
 - **崩溃弹窗会挡住新窗口**：重启 App 前 `pkill -9 -f "<App>.app/Contents/MacOS"`，确认进程数为 0 再 `open -a`，否则老实例/弹窗把新窗口挡在后面，截图只看到弹窗。
+- **在 ssh 命令里写 AppleScript 时别用 `&` 拼字符串**（`set out to out & ...`）：容器 terminal 守卫把命令里的 `&` 当背景执行整条拦掉（exit 1），哪怕写在 heredoc 里。改成 `set end of L to ...` 往 list 里塞，最后 `set AppleScript's text item delimiters to " | "` 再 `L as string`。
+- **截图前先 `activate` 目标 App 并 sleep 1–2 秒**：别的桌面端（如 DSH）随时会抢前台，`screencapture -x` 拍到的是抢了焦点的窗口，vision 读出来一头雾水；System Events 的 `front window of process "Mail"` 仍是目标 App 的窗口，两者不矛盾。
+- **scp 偶尔 `Connection closed`**：同一文件改 `ssh mac "cat /tmp/x.png" > 本地路径` 也能完整拉回。PNG 截图 1MB 以上时这条管道会超时只传一半：先在 Mac 上 `sips -s format jpeg -Z 1600 /tmp/x.png --out /tmp/x.jpg` 压到 ~230KB 再 cat；拉取命令的 stdout 只许有文件本身，别写成 `ls -la /tmp/x; cat /tmp/x`，那行 ls 文本混进图里会让 vision 报 source is not a recognized image。
+- **给 ssh mac 包一层本机 `timeout N ssh ...`**：Mac 自带 bash 3.2，没有 `timeout`、`nc`，而 ssh 偶尔一条普通命令也 40 秒不回（大文件、`osascript` 等 App 响应、系统忙）。本机包 timeout，超时只重试那一条，别把整串 heredoc 一起重跑；多条 ssh 同时挂着会互相拖慢。
+- **读系统设置的 UI 树用 JXA，别用 AppleScript 的 `entire contents`**：后者对 SwiftUI 窗口常返回空或报错。`osascript -l JavaScript` 里用 `role()`/`description()`/`uiElements()` 递归（限深 6）能读出 AXWindow→AXGroup→AXSplitGroup→…→AXScrollArea 整棵树，拿到滚动区/按钮后再决定动作。窗口被默认尺寸裁掉下面内容时，`System Events` 里 `set size of window 1 to {1300,1500}` 能把原先看不见的列表项显示出来；如果读到的 `position`/`size` 明显不对（如 position 9474、size 715625，窗口被拖到屏幕外），先把 position 设成 {60,40} 再设 size，否则截图和点击坐标全对不上。真正需要系统弹授权（网络扩展/系统扩展开关）的那一下点不动时，别继续在滚页/点坐标上耗，直接把路径给用户本人点。
 - `screencapture` 需要 `sshd-keygen-wrapper` 已有「屏幕录制」权限；能拍到桌面却读不到窗口内容时先查这项。
 - `swift -e` 不支持多行（报 `unknown argument: '-e'`），必须写 `.swift` 文件再 `xcrun swiftc` 编译或 `swift file.swift`。
 - 跑完删掉 Mac 上的 `/tmp/clicker`、`/tmp/*.swift` 临时文件，不留垃圾。

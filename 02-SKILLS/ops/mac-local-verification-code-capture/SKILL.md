@@ -34,6 +34,7 @@ metadata:
 ## 读邮箱验证码通道
 - **首选：直接 IMAP 读，不必配 Mail.app、不必等网页登录态**（实测可用）。拿到授权码后 `umask 077` 写进 Mac 本机 600 文件（如 `~/.grlife_mail_auth`），用 Python 标准库 `imaplib.IMAP4_SSL("imap.qq.com", 993)` + 该授权码 `login` 即可读全部邮件。授权码只存本机 600 文件，不进日志/聊天/总结。可复用脚本见 `scripts/read_qq_mail.py`。
 - QQ 邮箱 IMAP：用户本人 `mail.qq.com` → 设置 → 账户 → 开 IMAP → 生成 16 位授权码；授权码只能用户生成，别试图自己拿。拿到后优先走上面的直接 IMAP，不必绕 Mail.app。
+- **先找已存的授权码，别再问用户要一遍**：授权码可能早已落盘在 Mac `~/.grlife_mail_auth`（`ls -la` 确认 600、16 位）。用户说「我给过你」时先 `imaplib` 实测这个文件（实测 <示例邮箱> 用它可登 imap.qq.com，INBOX 五千多封），再决定缺不缺凭据。
 - **性能：按日期 search、只取 header 列主题，命中再取正文**。收件箱可能几千封（实测 5392），逐封 `fetch(i,"(RFC822)")` 下载正文几分钟就超时；先 `search(None,"SINCE","09-Dec-2026")` + `fetch(i,"(RFC822.HEADER)")` 过滤主题，命中目标再取全文。
 - **验证码是「触发才产生」的**：某天邮箱里没有验证码邮件，通常是那天还没点过「发送验证码」，不是通道坏了、更不是没读到。先确认发码动作已发生（构建页/登录页点了发送），再按那个日期去读；别去翻一封还没产生的邮件。
 - 已配账号查 `~/Library/Mail/V*/MailData/Accounts.plist`；Mail.app 配没配账号不影响直接 IMAP。

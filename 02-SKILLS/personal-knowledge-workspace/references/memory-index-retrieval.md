@@ -19,6 +19,27 @@ print(c.execute("select embedding_model, count(*) from search_vector_chunks grou
 print(c.execute("select external_id, last_indexed_at from project").fetchall())
 ```
 
+## 查「向量索引做到哪一步了」：按层核实，不凭旧报告
+
+用户问部署进度时，按「模型 / 索引 / 隔离 / 同步 / 未做」五层各给一个实测值：
+
+1. **配置**：`config.json` 的 `semantic_embedding_model`、`dimensions`、`batch_size`、`default_search_type`（期望 `hybrid`）。
+2. **落盘模型**：`du -sh <本机凭据文件>-memory/fastembed_cache`（本地 ONNX 权重，确认没走外呼）。
+3. **库内实数**：`entity` / `search_vector_chunks` / `note_content` / `search_index` 行数，以及 `select embedding_model, count(*) from search_vector_chunks group by 1`；**行数每次都在变**（watcher 增量同步），报当次查到的数，不要抄结果文件里的快照。
+4. **活进程**：`ps aux | grep 'bm mcp'` 至少一个；没有 watcher 行数就不会涨。
+5. **端到端**：跑一条语义查询确认返回正常且没命中已摘除的凭据文件。
+6. **未做**：单独列（如历史对话向量有没有接进默认检索入口、reranker 仍是英文 tiny 模型），别混进成绩里。
+
+历史结果文件 `/opt/data/cache/scratch/p0p1_result.json` 与 `p0p1_run.log` 只用来对照，不能当现状。
+
+### bm CLI 的 HOME 坑：不设 HOME 会去读 stale 配置
+
+`bm` 的 CLI 按 `$HOME/.basic-memory/config.json` 找配置；本机 shell 里 `HOME=/opt/data/home`（旧残留目录，config 里是 `bge-small-en-v1.5`），于是 `bm grep --semantic` 会先卡几十秒再报 `Could not load model BAAI/bge-small-en-v1.5 from any source`。**调用 bm CLI 一律显式 `HOME=/opt/data`**（与 MCP 服务同一套配置）；`bm status` 不带参数只显示 `main` 项目（0 文件），别拿它判断 vault 索引状态。
+
+```bash
+HOME=/opt/data /opt/data/apps/bm-venv/bin/bm grep "关键词" --semantic   # 实测可用，首次含模型加载约十余秒
+```
+
 ## 模型配置不一致
 
 **判据是库里的实际值，不是 config 里写的那行。** 上面那条 SQL 的 `embedding_model`（形如 `BAAI/bge-small-zh-v1.5:512`）才是索引用的模型；`config.json` 的 `semantic_embedding_model` 必须跟它同款。写成了 `bge-small-en-v1.5` 或另一种语言模型时，重启/增量/重建会换模型，向量空间不一致 → 召回漂移或整库重算。改完回读 config，并确认 cache 目录只有一个 zh 模型在用。
@@ -84,13 +105,40 @@ HOME=/opt/data /opt/data/apps/bm-venv/bin/bm mcp --transport streamable-http --p
 - `search_index` 是 FTS 表，**没有 `content` 列**（列名形如 `content_stems` / `script_ngrams`）——先 `pragma table_info(search_index)` 再写 LIKE，否则 `no such column: content`。查凭据残留扫 `note_content.markdown_content` 与 `search_vector_chunks.chunk_text`。
 - 改了 site-packages 里 bm 的代码（如 index_readiness 补丁）后，生产 `bm mcp` 是 Hermes 起的 stdio 子进程，**得重启 Hermes 网关**才会加载新代码；测试实例重启不算数。
 
-## 给 state.db 建向量的实测基准
+## 给 state.db 建向量的实测基准（口径：按「有正文的对话」算，不按 messages 总行数）
 
-动手前先把规模与耗时量出来，别凭感觉排期：
+`messages` 总行数会骗人。先按 role 拆一遍再排期：
 
-- 先用同一个 fastembed 模型对 50–100 条真实消息跑一次，报「文本数/秒」与平均字符数；缓存目录在 `<本机凭据文件>-memory/fastembed_cache`（别去下载新模型，省时间）。
-- 实测量级参考：bge-small-zh-v1.5 512 维、CPU、`batch_size=8` 约 20 条/秒（平均 500 字），`batch_size=32` 反而只有 15 条/秒（大 batch 线性化后 CPU cache 壓不住）；据此 18 万条、1.9GB 的 `messages` 全量要 ~2.4 小时、产物 ~1GB。报告里写清是「量级」而非承诺，实际跑再收真实速率。
-- 模型下载与投入不要趁热做：先拿小样把吞吐与磁盘写准，再定分块（按消息整条或 1000–1500 字切）与检查点。
+```python
+c.execute("select role,count(*),avg(length(content)) from messages group by 1").fetchall()
+# 实测结构（18.2 万行）：assistant 8.6 万（多数字段为空、只剩 tool_calls）、
+# tool 8.5 万（平均 1847 字，全是命令输出/JSON）、user 1.1 万（平均 3465 字）、session_meta 几百
+c.execute("select count(*) from messages where role in ('user','assistant') and content is not null and length(trim(content))>0")
+# → 4.6 万条，才是真正要向量化的对话
+```
+
+- **tool 消息不进向量库**：平均近两千字的命令回显进语义索引只会稀释排序，还把量翻四倍。
+- **吞吐必须用真实长度测**：同一模型同一机器，十几个字的短句 600+ 条/秒，平均 417 字的真实消息只有 **约 10 条/秒**（threads=4、batch=64）。拿短句基准排期会乐观几十倍。4.6 万条实测 ETA 约 75 分钟、增量磁盘 <100MB（不是按 17.9 万条推的 2.4 小时/1GB）。
+- 耗时与磁盘估算都用当次实测速率反推，并在回话里写「量级」；先跑 64 条真实样本再报数。
+- 时间列是 `timestamp`（REAL，Unix 秒），**没有 `created_at`**；按 `id` 递增做水位最稳。
+
+## 历史对话向量化的落地形态（已跑通的骨架）
+
+- 独立库 `<本机凭据文件>-memory/conv_vectors.db`（WAL），**不写进 memory.db**，所以正在跑的 `bm mcp` / watcher 不受影响；重建随时可丢。
+- 表：`conv_vec(msg_id INTEGER PRIMARY KEY, session_id, role, ts REAL, text, dim, vec BLOB)`，`vec` 是 512 维 float32 的 `np.asarray(v).tobytes()`，加 `session_id` 索引。
+- 脚本 `/opt/data/scripts/p2_conv_vectorize.py`：只读连接开 `state.db`，`where id>? order by id limit 64` 取批，`insert or replace`，每批 commit；断点续跑靠 `select coalesce(max(msg_id),0)`，日志 `p2_run.log`、状态 `p2_state.json`（含 rate/eta_min）。
+- 每条截 1000 字；`TextEmbedding('BAAI/bge-small-zh-v1.5', cache_dir='<本机凭据文件>-memory/fastembed_cache', threads=4)`，模型 0.3s 加载、零外呼。
+- 查询 `/opt/data/scripts/conv_search.py "词" [topk]`：把全表向量 `np.frombuffer` 拼成矩阵做一次余弦点积；4.6 万×512 只占 ~92MB 内存，秒级出结果，不需要向量索引库。
+- **重 CPU 批处理要主动让路**：4 核机、4 线程吃 266% CPU、load 冲到 6。起手就 `renice -n 15 -p <pid>` 加 `ionice -c 3`，聊天与检索才不被拖慢（实测降优先级后仍约 10 条/秒）。
+- 起后台用 `terminal(background=True)`，别在命令里写 `nohup ... &`（会被 shell 包装器拦下重发）；这个通道也不支持 notify，进程存活要靠 `pgrep` + 日志行 + 库行数三处回读确认。
+- 写完一个批次就验一次搜索（前 1000 条也能出结果），别等全量跑完才第一次调查询脚本。
+
+## 历史对话（state.db）语义检索现状
+
+- `/opt/data/state.db` 约 1.9GB，`messages` 18.2 万行，已有 `messages_fts` + `messages_fts_trigram`，无向量表；能进向量的对话是 4.6 万条（user+assistant 且正文非空）。
+- 向量是**独立派生数据**：别改 `messages` 结构、别动已有 FTS；只用只读连接读。
+- 已完成的是「能查到」：`conv_vec` 表 + `conv_search.py` 手查；**还没接进默认检索入口**，`bm` 的 hybrid 检索目前只覆盖 vault，不查对话向量。对外说进度时分清这两件事。
+- 用户口中的「英文 tiny 模型」指 reranker（`reranker_model: jinaai/jina-reranker-v1-tiny-en`，当前 `reranker_enabled=false` 未启用），跟 P2 对话向量化无关；中文重排没调过属于另一件事，别把它算进 P2 的账。
 
 ## 重复索引：可忽略的整棵子树
 
@@ -105,11 +153,3 @@ HOME=/opt/data /opt/data/apps/bm-venv/bin/bm mcp --transport streamable-http --p
 3. 状态文件：`watch-status.json` 里的 pid 可能早就不存在，`.last_index_ts` 要对当前时间；日志 grep `reconcile` / `purge_stale_search_index_rows` 看最后一次实际动作的时间。
 
 结论必须说清「独一负责的机制、频率、怎么监控它已死」，并删掉失效状态文件。别把「没 watch 进程但文件 mtime 在动」当成机制在跑。
-
-## 历史对话（state.db）语义检索现状
-
-- `/opt/data/state.db`：1.9GB，`sessions` 1.7 万 / `messages` 17.9 万，已有 `messages_fts` + `messages_fts_trigram`，无任何向量表。
-- 向量一定是**独立派生数据**：别改 `messages` 结构、别动已有 FTS；只用只读连接读，重建可丢弃。
-- 分块保留 `timestamp / session_id / message_id / role / 来源`；过滤工具输出、重复内容、凭据。
-- 先小样本测吞吐（条/秒）与磁盘（估算 ≈ 块数 × 512 维 × 4 字节 + 索引开销）再决定全量；全量要分批 + 按 rowid 水位断点续传 + 低优先级。
-- 以上是约束与做法口径，具体实现属于项目任务，不要在没有产出表之前对外宣称已支持。

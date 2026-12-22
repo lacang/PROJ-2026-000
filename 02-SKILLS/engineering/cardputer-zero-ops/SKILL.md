@@ -133,3 +133,7 @@ metadata:
 - 启动器里回桌面是 **F10**（或 Tab 菜单「回桌面」）；长按 ESC 那条路在真机上行不通（ESC 单独读硬件，远程 UInput 注入测不出，别拿模拟结果当结论）。天枢原来也不支持长按 Esc 退——Esc 绑定的是取消/挂断/返回，没有长按判断（2026-12-21 爸爸点名要：长按约 0.8 秒退出回桌面，短按保留原行为，退出前存草稿/停播放录音/解帧缓冲锁）。
 - 应用无声先分层取证再改：`pactl info` / `pactl list sinks short`（default sink 一般都是 `platform-sound`）/ `pactl list sink-inputs short` 看流有没有挂到 null sink、`amixer -c 1` 看 DACL/DACR；这些正常就转查应用自身（`strings <bin> | grep -iE 'soundfont|\.sf2'`、跑一次看日志）。自己验证音频别用 root 跑二进制：root 连 PulseAudio 会报 `audio context initialization failed: No backend`，那是身份问题不是应用坏了；用 `sudo -u admin env XDG_RUNTIME_DIR=/run/user/1000 <bin>`，并 `pactl list sink-inputs short` 确认出现新流。
 - 用户抱怨设备体验（「朗读很慢」「真恶心」「有电音」「声音小」）时别先讲机制：先读设备端代码定位根因（语音走设备端 `speak()` / `console43.py` 的 `Call.playback()` + 服务端 `speech.py`），延迟排查见 `references/tianshu-deploy.md` 的「语音朗读延迟排查」节，音量与音质见同文件的「语音音质 / 音量排查」节（**音量是 PipeWire sink 60%，用 `wpctl set-volume` 调，别去 amixer**），回复只给一句根因 + 改法 + 多久生效，然后直接去改；320×170 小屏不贴代码、不列步骤。长回答读一半就断已实测定案：豆包实时语音单个会话累计约 60 秒音频就报 `55000000`，不是 240 字硬切也不是锁；修法是按累计音频轮换会话，测法与细节见 `tianshu-zero-ops` 技能。
+
+- 打包必对账：2026-12-22 中文启动器包漏了自启动服务文件（键盘只由启动器读，按键全失效）、30 个菜单入口漏了计算器。每次出包按「菜单入口、程序文件、自启动服务」三张清单对账，装机重启后逐项确认再交。
+- 答「是不是最新」三列对照：仓库（分支+commit）、设备装包（版本）、线上部署（端口+日期）；版本号大小不代表先后（2026-12-22 把领先的掌机 0.4.1 说成落后，被骂两次）。
+- 原装 Flipper 海豚在 Zero 上只能 QEMU 模拟，别提交双系统；2026-12-22 拆 Kali 方案装上后画面只在隐藏虚拟显示口，实屏看不见，还折腾到设备重启。

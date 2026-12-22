@@ -19,7 +19,7 @@ metadata:
 - 任务量明显超过一个回合能做完的量（多文件改造、长审计、批量部署、要反复试错）
 - 你手上有并行手段：子代理、定时任务、后台进程
 - 用户开始催"怎么还没好"、"我的消息怎么在排队"——这是流程问题，不是能力问题
-- 用户问「dsh 那边进度怎么样 / 它在不在干」「它在跑的那个项目是什么、靠不靠谱」——读它本地会话日志和产物账判断，见 `references/dsh-session-progress-reading.md`。
+- 用户问「dsh 那边进度怎么样 / 它在不在干」「它在跑的那个项目是什么、靠不靠谱」「蜂群在干嘛」——先 `ps -eo pid,etimes,cmd | grep -E 'dsh headless|dsh web'` 看在跑的线，再看最新会话目录 mtime（`ls -lt <本机凭据文件>/sessions/*/`，按 cwd 分 slug）与 `/opt/data/cache/scratch/dsh_card*.log` 尾部、`08_System/工程交接/*回执*.md` 最新几份；一条都没跑就照实说「没在跑、最后收尾的是哪几单」，别编在跑。读会话事件的判法见 `references/dsh-session-progress-reading.md`。
 
 ## 两个执行体的分工：当前 Hermes vs 大肥鱼
 
@@ -80,6 +80,8 @@ metadata:
 - 长活默认走 **cron 一次性任务**（`schedule="in 1m"`, `deliver="origin"`），不是 `delegate_task`
 - 验证 / 构建 / 测试 / 推送 → `terminal(background=True, notify_on_complete=True)` + 重定向 `/tmp/*.log`，下一轮 grep
 - 回执三行不许省：**派了什么 / 预计多久 / 什么时候给结果**
+- **时长按分钟给区间，不报秒数**：多步远程改动（装包、改配置、重启 App、回读验证）实际要 1–3 分钟；报「30 秒」而没做到，比一开始就说「两三分钟」招骂得多。承诺的时间内没完成就主动补一句「卡在哪、还要多久」，不等他追问。
+- **回执里许诺的「你不用动手」先自己核一遍**：凡是要他拿手机扫码、点授权、登录控制台的步骤，提前写清哪一步只能他做，不说「什么都不用点」。
 - 自查：用户最后一次消息之后超过 3 个工具调用还没回话 → 违规
 
 ### 说「已派出」之前，调用必须真的发出去
@@ -110,8 +112,10 @@ metadata:
 - **收回来的东西自己验，不听它一段话总结**：跑它给的 `verify`/`selftest`、自己重跑 pytest（容器 python 常没有 pytest，`pip install --target /tmp/xxx pytest` 再 `PYTHONPATH=/tmp/xxx` 挂上；集成测试一般要环境变量如 `LA_RUN_INTEGRATION=1`）、`git ls-files | grep -E '\.db$|\.zip$'` 确认个人库没进 Git、抽一张证据截图用 vision 看一眼确认没破版。
 - 派完先确认日志非空、产物落盘；bridge 的「跑完」和 dsh 的自述都不是事实（见铁律三）。
 - **容器重启/升级后，重启前挂的 dsh headless 会在几秒内直接死掉**：容器内代理 `127.0.0.1:7890` 比网关起得晚，dsh 一连不上就报错退出，界面上留下一条「已停止」的死会话。重启后不能只看 `pgrep` 当时还在，过几分钟回读 `run_dsh.log` 末行；重拉前先 `curl -s -o /dev/null -m 5 -w '%{http_code}' -x http://127.0.0.1:7890 https://api.github.com/` 确认代理通。死会话照 `references/dsh-session-progress-reading.md` 的清理节删掉。
+- **用户说「我刚也开了一个蜂群，看看会不会重复」：先枚举刚起/在跑的线，撞车就停自己那条。** 用户从 DSH App/Web 起的会话 cwd 常是 `/`，落在 `<本机凭据文件>/sessions/--root--/<id>/`，mtime 最新；`ps` 里没有独立 `dsh headless` 进程不代表没跑（跑在 `dsh web` 进程里）。按 mtime 解出最近两条会话的首条 `user/message` 对照任务对象，标题可查 `<本机凭据文件>/mobile-remote/session-titles.json`。确认重复后**留用户的、停自己的**（自己的是可弃的重复；用户的整改令通常范围更大），并顺手核对他任务书里写的项目号/仓库对不对（曾把天枢写成 117 罗盘、实际是 116）。停自己那条必须连子孙一起杀：`dsh_cardNN.py` 死掉后它起的 `bash dsh_bridge.sh` 和 `node … dsh headless` 会成孤儿继续跑，杀完用 `ps` 复核到零残留。
 - **用户一段/多段语音说完一个方向时，先合成一张任务卡再派，别让每段话各起一条 headless。** 派之前先 `ps -eo pid,lstart,cmd | grep '[d]sh headless'` 看有没有同仓库的线在跑（连 worktree 路径、分支名一起看：同一 worktree 上同分支起两条线照样互踩）；有就 `pkill -TERM` 掉（连 node 子进程一起），把几段需求合并重写进同一张卡，只重起一路再回执。碎片化的特征：同一两分钟里冒出三四个 session 目录、各自读着不同版本的卡——它们改同一批文件会互相覆盖，回执也收不全。
 - **后台完工通知默认走个人微信**：`POST http://127.0.0.1:8652/send`（`X-Mirror-Token` 读 `<本机凭据文件>`）由宿主机 systemd `c152-weixin-send-gateway.service` 起的 `weixin_send_gateway.py` 承接，2026-12-22 起先解析 `weixin` 平台 DM、没有才退回 `wecom`（爸爸要求「这种通知都走微信」）。改完脚本必须重启承载它的 systemd 单元 `c152-weixin-send-gateway.service`（在宿主机上，`ssh -i <SSH私钥路径> root@<宿主机> systemctl restart c152-weixin-send-gateway`）才生效；容器内手工 `python3 weixin_send_gateway.py 8652` 起的那个会随会话结束死掉，不要拿它当长期通道，改完立刻用 `systemctl is-active` 确认。重启后先 `curl /healthz` 返回 `{"ok":true}`，再拿 `<本机凭据文件>` 真发一条 `POST /send` 拿到 `{"ok":true}` 才算通。通知正文里的路径别让下划线裸着（部分渲染会把 `_` 吃掉，`05_Reports` 变成 `05Reports`），要么包进反引号、要么改写成无下划线的说法。
+- **重 CPU 批处理起手就降优先级，别等被骂慢再 renice。** 本机 4 核、embedding 类 4 线程任务会吃到 266% CPU、load 冲到 6，聊天与检索立刻发涩。起完立刻 `renice -n 15 -p <pid>` 加 `ionice -c 3 -p <pid>`（实测吞吐基本不掉），并把进度写进状态文件，读末几行就能看出速率与剩余量；任务本身必须按主键水位断点续跑（`where id>? order by id limit N` + `insert or replace`），这样被中断重拉不用从头来。
 - **notify_on_complete 不可用的会话（api_server 一次性会话）里起后台活，要另挂一个进程看门狗来送通知。** `terminal(background=true, notify_on_complete=true)` 返回 `async delivery unsupported on this session; notify_on_complete/watch_patterns disabled` 时，完工不会有任何回流，用户等不到消息。做法：拷一份现成的 notify 脚本（`/opt/data/scripts/dsh_life_notify.py` 模板：轮询 pid、超时上限、从回执文件抽「结论/总结」段、POST `http://127.0.0.1:8652/send` 走微信网关、令牌读 600 文件），改 REPORT / LOG / 默认 PID 三处，`ast.parse` 过一遍，再 `terminal(background=true)` 起 `setsid nohup python3 <脚本> <pid>`。收尾两个方向都核：进程没了 + 回执在 = 报结论，进程没了 + 回执不在 = 报卡在哪。
 - **别对 `/opt/data` 做无过滤的递归 grep**（`grep -rl '<key>' /opt/data`）。数据目录里有 state.db、会话 zstd、缓存和几十万行日志，跑满 180 秒超时还拿不到结果；查凭据/字符串出现位置就 `-l`/`--include` 限到具体子目录（`scripts/`、`workspace/08_System/`、`.env`），或先用 search_files 列目录缩小范围。**搜 2–4 字符的短 ASCII 按键标签（`WS`、`W/S`、`F6`）尤其危险**：会命中 `.obsidian` 插件压缩 JS 和重建脚本里的 base64 块，吐几 MB 把上下文撑爆。先 `search_files (target='files')` 定位到项目源码目录，再 `grep -rn --include=*.py <token> <目录>` 只看命中行号。
 - **给跑着的 headless 追加要求：改卡 + 重起那一路，别另开一线。** headless 的 prompt 只在起跑时读一次，中途没法往里注话。用户说「还有 X、一起修」时，把 X 追加进同一张任务卡（同一批文件不能两条线一起改）；会话刚起、还没落改动的阶段直接改卡后重起，成本最低。要真续同一条会话用 `dsh headless --session-id <id>`（`--help` 里有），别对同一个 session-id 并行开两个进程。
@@ -502,3 +506,11 @@ ps -eo pcpu,rss,etime,cmd --sort=-pcpu | head -6
 - 变更落盘到文档（项目页 / runbook），并在索引里留一行指针
 - 更新待办状态时**写一行证据**（commit / 测试输出 / 文件路径），不写"已完成"三个字了事
 - 同一个项目反复返工时，把返工原因写进文档，而不是重写一遍代码
+
+## 任务卡禁区模板（2026-12-22 加）
+
+卡 38 自己执行 `docker restart` 重开容器，把网关、语音 relay、微信发送和它自己的会话一起杀掉。每张派给 DSH 的卡固定写：
+
+- 禁区：不许 `docker restart/stop/rm`、不许 kill 或 restart 常驻服务（网关、语音 relay、watchdog）、不许改 `/opt/data/config.yaml` 等生产配置。
+- 需要重启才能验证的，只写「待主会话执行」，附重启命令与回滚命令，由主会话单边挂 arm 执行。
+- 承诺「X 分钟回一行」的任务必须挂到期自检（进程存活 + 状态文件更新 + 报错即回告），超时主动报卡点，不许靠主人催。

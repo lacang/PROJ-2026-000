@@ -54,9 +54,11 @@ for ln in lines[-80:]:
 
 ## 服务器侧（<本机凭据文件>）补充：判一次会话/蜂群任务跑完没
 
+- **用户自己开的蜂群（多席位）问「在干嘛 / 进度」：先看工作目录的产物，不先翻会话。** `ls -lt <任务目录>/voice-*/reports/`（每个席位一份 md）、`evidence/LEDGER.md`（总控的进度表：各席位结论、已完成份数、了尾项），再 `ls -lt <任务目录>/wt0*/` 看哪些 worktree 还在动。实测这种情况下总控会话 mtime 一直在走而 `ps` 里没有 `dsh headless`（跑在 dsh web 进程里）；回话用「几份已出 + 核心发现一句 + 还有几个在改代码」三句。
 - 会话目录 `<本机凭据文件>/sessions/<slug>/<session-id>/session.v4.jsonl.zstd`，slug 是 cwd 路径变体（`--opt-data--`、`--root--`）；按 mtime 找最近改动的那个目录。解压优先用 Hermes 的 python 3.14 标准库 `from compression import zstd`，或 `/usr/local/bin/python3`（已挂 Hermes venv，带 `zstandard`）。
 - 判「跑完没」看最后一条事件：末行 `turn/end` 且 `data.reason.kind == "completed"` = 这轮正常收工，mtime 停在此后就是没在跑；末尾还停在 `step/start` 或在写 `assistant/message` 才是真在跑。
 - 判「是不是用了蜂群」：聚合事件 `type == "tool/call"` 的 `data.name` 计数——出现 `agent_teams_create` / `agent_teams_status` / `subagent` / `list_agents` / `wait_agent` / `send_message` 才是蜂群；只有 `bash`/`edit` 那是一个个串着干。同名工具包在 `@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-agent-team`。
+- **列「现在到底有几条线在跑」**：`ps` 里只会有独立的 `dsh headless`；从 DSH App/Web 起的会话跑在 `dsh web` 进程里、`ps` 看不见，要靠 `ls -lt <本机凭据文件>/sessions/*/` 看最新目录的 mtime 是否在走（用户自己起的会话 cwd 常是 `/`，slug 是 `--root--`）。标题索引在 `<本机凭据文件>/mobile-remote/session-titles.json`，但最终要以会话首条 `user/message` 原文为准。发现两条在干同一件事（尤其用户自己开了一队时），停自己那条、留用户的，并核对它任务书里的项目号/仓库是否写错。
 - 用户说「我今天拿蜂群跑了一个，现在应该也在跑吧」——先查最新会话的末事件与 mtime 再答，不要把「应该」当事实；跑完了就说跑完以及结论（哪一步收尾、多少门禁绿）。
 - **用户说「我刚发给 DSH 那条，好像截断了」**：找那次派单的会话（mtime 最近的几个里，首条 `user/message` 是口语长句的那个），把 `data.content` 拼出全文，报字数和结尾。语音转写会把词拆错（Cardputer 写成 Carpaccio、审计写成「审。G」），**错词不等于截断**；全文在、结尾有收束就不算截，如实说「收到全文，只是转写错词」。
 - 没 `zstd` 命令行、python 也没 `zstandard` 时，Node（v26）也自带：`require('zlib').zstdDecompressSync(fs.readFileSync(p)).toString('utf8')`，一行解压。

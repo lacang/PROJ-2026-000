@@ -13,7 +13,7 @@ metadata:
 # Mac 照片自动导入与 iCloud 相册
 
 ## When to Use（何时用）
-用户想把相机卡插进 Mac 后自动、增量地把新照片导进「照片」并进入 iCloud 相册，不想占手机、不想手动点导入。也用于判断一台 Mac 的 iCloud 照片到底开没开、评估开了会不会撑爆磁盘。这台 Mac 是经 ssh 反向隧道操作的执行端，系统 macOS 12、Photos 7；iCloud 空间清理转 `mac-remote-file-curation`。
+用户想把相机卡插进 Mac 后自动、增量地把新照片导进「照片」并进入 iCloud 相册，不想占手机、不想手动点导入。也用于判断一台 Mac 的 iCloud 照片到底开没开、评估开了会不会撑爆磁盘。用户说「我手机相册里多了一大堆 X / 你去我 iCloud 看看 / 你能看见吗」时，也走本技能的「远端翻看 iCloud 相册」一节。这台 Mac 是经 ssh 反向隧道操作的执行端，系统 macOS 12、Photos 7；iCloud 空间清理转 `mac-remote-file-curation`。
 
 ## 先分清两个组件，别混成一件事
 - 组件 A「iCloud 照片同步」：双向、全量、不可逆，开了会把云端所有照片和视频拉到 Mac。高风险，需 Apple ID 密码（用户已授权代填）。开前必须核对登录账号是不是目标 iCloud（见下）。
@@ -96,6 +96,18 @@ metadata:
 - **清空走菜单，别点自绘按钮**：Photos 的「全部删除」「恢复」是自绘按钮，System Events `click` 返回成功但不触发；合成键盘输入也不落到窗口。可靠路径是点菜单 `照片 → 清除已删除项目`，弹确认框后点其中的标准「删除」按钮。
 - **异步分批，等跑完再复核**：第一次查常只删一部分，看到进度条就等，别重复点。验证 `SELECT ZTRASHEDSTATE,COUNT(*) FROM ZASSET GROUP BY 1` 只剩 `[(0, N)]`。
 完整命令和 GUI 按钮坑见 `references/clearing-recently-deleted.md`。
+
+## 远端翻看 iCloud 相册（只读，用户问「相册里多了什么 / 你能看见吗」）
+
+1. **别去翻 `originals/` 找文件**：开了「优化 Mac 储存空间」的库本地原件只有零星几个，`Photos.sqlite` 里 `ZASSET.ZFILENAME` 是 UUID 名（`65ACA4ED-….png`），磁盘上根本没有这个文件；硬找会得出「看不到」的错误结论。
+2. **看新不新查数据库**：`sqlite3 -readonly "$L/database/Photos.sqlite" "select date(ZADDEDDATE+978307200,'unixepoch','localtime') d, count(*) from ZASSET group by d order by d desc limit 6;"`（Cocoa 纪元 +978307200）。ALTER 表名/相册表结构各版本会变，`ZTITLE like '%关键词%'` 之类扩展查询报错就别纠缠，改走下面直接导出。
+3. **拿真图用 Photos.app 的 AppleScript export**（走 iCloud 按需下载，能出图）：
+   ```
+   ssh mac 'mkdir -p /tmp/peek; osascript -e "tell application \"Photos\" to export {last media item, media item -2, media item -3} to POSIX file \"/tmp/peek\""'
+   ```
+   `export {media item 1, media item 2, last media item}` 一次可以给多张，文件名是库里原始名（`.jpeg`/`.mov`）；单批会跑十几秒到几十秒（要等 iCloud 拉），ssh 命令给 120–200 秒超时并 `sleep` 后 `ls` 确认，别以为卡死。想看「最新 N 张」用 `media item -1…-N` 倒序取更有意义。
+4. **拉回容器再看，先缩图**：`scp 'mac:/tmp/peek/*.jpeg' $SCRATCH/peek/`。原图（1MB/3000px 级）直接丢 `vision_analyze` 会 `Request timed out`——先 PIL `thumbnail((900,900))` 另存再问；多张就拼一张 3 列缩略图 contact sheet（`paste` 进网格存 jpg）一次问完，省轮次也省 token。
+5. 回答只说看到了什么（主体、是否同一系列、有无宝宝/宠物等用户问的点），没看清或用户指的「那堆」对不上就直说并问哪个相册；不要凭文件名/张数猜内容。
 
 ## 坑
 - 要在照片 App 内读/切 iCloud 优化开关（`优化Mac储存空间` / `将原片下载到此Mac`），或要在 ssh 下自动化偏好设置窗口、从 AppleScript 传媒体项 ID 给 Python：见 `references/photos-prefs-ui.md`。这些开关在照片 App 自己的偏好设置里，不在系统设置。

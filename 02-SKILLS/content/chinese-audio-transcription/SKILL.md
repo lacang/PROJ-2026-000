@@ -190,3 +190,5 @@ nice -n 10 /opt/data/tools/funasr-venv/bin/python scripts/asr_full.py in.mp3 out
 - **坑：直接信子代理的“全部读完、无抽样”。** 它可能只读了开头就写满 36 行。收活时数行、抽两三条摘句回源核对，再向用户报覆盖率。
 - **坑：先跟用户报速度再报准确率。** 快但术语错的结果等于零；汇报顺序永远是“先给同一段的对照原文，再说倍速”。
 - **坑：把 `.pdf` 当 `md2pdf.py` 的输出扩展名。** 这个脚本只产打印用 HTML；传 `.pdf` 路径会把 HTML 写进 pdf 文件（十几 KB、无 `/Type /Page`、打不开）。正确两步：`md2pdf.py in.md out.html` → 浏览器 `goto_url("file://…/out.html")` → `cdp("Page.printToPDF", printBackground=True, paperWidth=8.27, paperHeight=11.69, marginTop=0.63, marginBottom=0.63, marginLeft=0.55, marginRight=0.55)` → base64 解码写 `.pdf`。出稿后 `read_file` 读 PDF 确认能抽出中文正文再发。
+
+- **坑：音频故障先凭软件提示让用户查接线。** 先直录声卡（`arecord -D hw:x`）看原始电平，再查默认 source 是否被指到虚拟监听口；2026-12-22 天枢报「电平过低」，直录确认麦克风电平时约 10 且默认源指向监听口，结论要带原始数字。

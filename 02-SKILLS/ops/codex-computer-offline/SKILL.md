@@ -108,6 +108,16 @@ npm install -g @openai/codex@0.175.0 --registry=https://registry.npmmirror.com
 - 装完先 `codex --version`，再带代理做一次 `codex exec ... "Reply with exactly: LINK_OK"` 冒烟（见「请求超时」一节），确认链路通。
 - 最后按「报告与交互纪律」跑 device auth、把授权链接发用户本人重新登录。没登录之前不要声称“可以派活了”。
 
+## Codex 桌面 App 卡在毛玻璃加载界面（代理没起 / OpenAI 节点死）
+
+症状：`/Applications/ChatGPT.app`（bundle id `com.openai.codex`，界面显示 ChatGPT Work）打开后一直停在 OpenAI logo 加载页，不报错。用户说的「Codex」就是它（另有 `~/.local/bin/codex` 是 CLI，别拿来顶）。
+
+1. 先看 ClashX 在不在：`pgrep -fl ClashX`；不在就 `open -a ClashX` 等十来秒。关全部应用时退掉它、桌面版就一直卡毛玻璃。
+2. 用 curl 判代理与节点（直连必 000）：`curl -s -o /dev/null -w '%{http_code}' --max-time 12 -x http://127.0.0.1:7890 https://chatgpt.com/`。顺手测 `https://www.youtube.com`——若 youtube 200 而 chatgpt/openai 全 000或连接后 TLS 握手超时，是节点对 OpenAI 不通，不是网络整体坏了，别去改系统代理。
+3. 换节点走 ClashX 的 REST API（`127.0.0.1:9090`）。secret 在 `defaults read com.west2online.ClashX | grep api-secret`（字段带连字符，不是 config.yaml 里的）。`GET /proxies` 带 `Authorization: Bearer <secret>`，找 Selector 组 `🤖 OpenAI + Claude`，`PUT /proxies/<urlencode(组名)>` body `{"name":"<节点>"}`。实测 `Z 越南A01` 走 200；`Z 马来西亚A01 (香港中转)` CONNECT 隧道建了但 TLS 超时。换完 sleep 1 再 curl 验证，再试下一只。
+4. 节点换通（200）后重启 App 才生效：`pkill -f "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT"`（或 `kill $(pgrep -f ... | head -1)`）、sleep 2、`open -a ChatGPT`，等十几秒 `screencapture -x` 拉回来看是否出了主界面。
+5. 别在用户机上开 Terminal 跑命令行版充数，用户要的是桌面 App。
+
 ## 报告与交互纪律（用户明确偏好）
 - 需要本人做 ChatGPT 账号授权时，由我跑完 device auth 命令、把授权链接和验证码直接发给用户，不要让用户自己 SSH 去跑命令（原话"你别让我发，你给我连接"）。验证码和配对码只发用户本人，不落盘、不留存，用完清日志。
 - 地区/连通性：用户定"不绕过服务地区限制"时，先把通道可行性查清并给结论，不要反复拿合规问题打断。用户说"地区方案不考虑、连通性你去解决"即授权直接解决，不再追问地区细节。

@@ -65,6 +65,13 @@ metadata:
 3. 在宿主机按设备同样的切分函数跑 `tts_stream`，按 `bytes/48000` 换音频秒数计时长；单段跑一遍、整批跑一遍、边界探针跑一遍（见 `references/voice-chain-repro.md`）。要主人亲耳听、或验设备整条链路，用 `scripts/tts_real_device_test.py` 拷到掌机后台重放（同一条 `speak()` 路径，真出声音）。
 4. 报错只给泛化文案（设备侧「朗读失败 · F4 重试」/服务端 `emit(error=...)`），要看真错误必须直接调 `speech.py` 里的 `stream_tts` 等价逻辑，把异常原样打出来。
 
+### 设备报「录音电平过低」/ 说话没反应——先量电平，再谈接线
+- 这句是软件阈值判出来的（`zero.py` 的 retry 条件：片段 `rms.max() < 80` 且 `< 2×median`，或 `peak < 24`），不等于麦克风坏。先量再拆机。
+- 三步量法：① `ssh zero` 上 `export XDG_RUNTIME_DIR=/run/user/$(id -u); pactl info | grep 'Default Source'`——必须是 `alsa_input.platform-sound.stereo-fallback`，变成 `*.monitor`（如 `tianshu_ta38_sink.monitor`、`auto_null.monitor`）时 `arecord` 的 default 设备录出来全是零，用 `pactl set-default-source alsa_input.platform-sound.stereo-fallback` 改回（设备重启后可能再跳，要复查）；② `arecord -q -t raw -f S16_LE -r 16000 -c 1 -d 1 /tmp/g.raw` 后在设备上用 python 算 peak/rms，peak 个位数、rms 十几 = 只有底噪；③ 停掉用户级 pipewire 后用 `-D plughw:1,0` 直录声卡（card 1 = ES8389Audio，card 0 是 vc4hdmi；PipeWire 持卡时直录报「设备或资源忙」）。
+- 判读坑：直录开头 100ms 的 32767 冲激是 codec 上电 pop，之后掉到个位数仍是没信号；要持续 rms 几百以上才算麦活着。`amixer -c 1` 的 `ADC MUX` 0 是麦克风（有底噪），1 绝对零，别设成 1。
+- **把默认录音源改回真麦克风后必须验回声自激**：设备没有回声消除，喇叭里的 TTS 会被刚修好的麦克风收回去 → 自问自答、一打开 App 就哇啦哇啦说个没完。修麦克风与播放期硬静音/冷却是一对，只改 source 不算完；收尾要真开 App 验三步：不管它时安静、说一句得到一问一答、说完自己停。临时止声：`ssh zero 'kill <tianshu-next pid>'`（APPLaunch 拉起的 `/usr/bin/tianshu-next`，退出回桌面），不要动常驻服务。
+- 完整命令、停止/恢复 pipewire 的步骤与判读表见 `references/mic-level-diagnosis.md`。
+
 ### 每句回复都成了「已派后台，好了叫你。任务 xxx」——空闲压缩把语音回合掐成派单循环
 
 - 现场：设备上每说一句（常是「喂」「你好」）回的永远是同一句「已派后台，好了叫你。任务 xxx」，taskd 任务每 ~12 秒多一条且多停在 pending，看着在派活其实一句没处理。
@@ -87,3 +94,7 @@ metadata:
 - 掌机只有 352 MB 内存：验收脚本在设备上读 30 MB 监听日志会触发 OOM、设备异常重启；分析放宿主机，设备上只留轻量采集。
 - 验收常用 uinput 注入同键码代替手按，样本 PCM 经 memfd 喂麦克风代替真人说话——报告里要写明这两项不算真人验收。同理，用 `scripts/tts_real_device_test.py` 重放同一套 `speak()` 路径是真机播放验收，但没按 F4，也不是真人按键验收：报告要写清口径，并请主人听完回一句「有没有读完、中间断没断」。
 - 远程后台起设备脚本别写 `ssh zero "nohup … & sleep 3; cat log"`：ssh 会等通道关闭而挂到超时（进程其实已经起来了）。用 `setsid nohup … > log 2>&1 < /dev/null &` 单独起，下一轮再 `ssh zero "cat log; pgrep -af …"` 读进度。
+
+- 答版本「最新吗」一律三列对照（仓库+commit、设备装包、线上部署），按修复内容比新旧，别按版本号大小讲（2026-12-22 说反两次）。
+- 录音「电平过低」先直录声卡取证：绕过系统音频直读 device 看原始电平（2026-12-22 实测麦克风电平时约 10、只有一个冲激，同时发现默认 source 被指到虚拟监听口），带数字再下结论。
+- 语音会话堆到 3 万 token 后，闲置再开口会在轮次开头做空闲压缩卡 10 秒以上并被超时升级成「已派后台」；语音轮先出声、别先调工具，必要时关空闲压缩。

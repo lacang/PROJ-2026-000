@@ -502,7 +502,9 @@ curl -s -u u:p -X PROPFIND -H 'Depth: 1' -o /dev/null -w '%{http_code}\n' http:/
 1. **索引是派生数据。** 删了能重建，所以**不进备份、不进 Git**（否则备份体积翻倍、diff 变噪声）。库文件放 `$HERMES_HOME/work/` 或 app 目录下。
 2. **先全文，后向量。** 全文索引零依赖、当场可用（SQLite FTS5，中文要分词）；向量要装模型、要调参、要处理增量更新。先上能用的那层，“一秒能找到原话”靠的其实是全文，不是向量。
 
-索引这一层现在由 Basic Memory（`bm`，MCP）承担：库结构、embedding 模型核对、凭据分块清理、重复 worktree 忽略、同步链路排查，以及「无命中查询固定十几秒」的根因与补丁，见 `references/memory-index-retrieval.md`。
+索引这一层现在由 Basic Memory（`bm`，MCP）承担：库结构、embedding 模型核对、向量部署进度怎么核实（含 bm CLI 必须 `HOME=/opt/data`，否则读旧配置换错英文模型）、凭据分块清理、重复 worktree 忽略、同步链路排查，以及「无命中查询固定十几秒」的根因与补丁，见 `references/memory-index-retrieval.md`。
+
+同一份参考里还有**历史对话（`state.db`）向量化**的实测口径：排期按「有正文的 user+assistant」（4.6 万条）而不是 `messages` 总行数（18 万行，大半是 tool 回显），吞吐拿真实消息长度实测（约 10 条/秒，短句基准会乐观几十倍），产物落在独立的 `conv_vectors.db` + `p2_conv_vectorize.py` / `conv_search.py`；已建好表和查询器不等于接进了默认检索入口，对外报进度要分开说。
 
 ### 什么进 Vault，什么留仓库
 

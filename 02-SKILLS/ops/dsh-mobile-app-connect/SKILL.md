@@ -37,6 +37,39 @@ metadata:
    - 面板的按钮是 `span.dsh-mobile-control__trigger-label`（侧栏入口），点了弹层；弹层内容在某些状态下不在 `document.body.innerText` 里，别因为 innerText 没看到就以为没打开。
    - Android 侧面板有内置 App 下载；iPhone 走 Safari 打开同一地址。
 
+### 想用 Tailscale 把 DSH 电脑版开给手机（走 origin 通道，别直指 3443）
+- 桌面版局域网网关（`~/.dsh/mobile-access/setup.json`）只绑**局域网网卡 IP**（如 `192.168.x.x:3443`），证书 SAN 也只给 LAN IP；手机不在同 WiFi 就进不去。
+- **不要把 Funnel 直接反代到 LAN 网关**：网关按 `RequestTrustPolicy.acceptsHost` 校验 Host，只认 setup.json 算出的那个 LAN authority，从 ts.net 域名进来一律 `403 {"error":"forbidden"}`。managed/LAN 网关里加 `additionalAuthorities` 也只允许 loopback 主机名，加不进 ts.net 域名——换成 `origin` 通道（自有反代模式），让 ts.net 域名本身就是 authority。
+- origin 通道做法（管理 API `127.0.0.1:49203` 对 curl 返 `401 unauthorized`，UI 面板也常点不动，直接改文件最省事；改前把要动的文件各备份 `.bak-<时间>`）：
+  1. `~/.dsh/mobile-access/remote/provider.json` → `{"version":1,"provider":"origin"}`
+  2. `remote/cloudflared/control.json` → `enabled:false`；`remote/origin/control.json` → `enabled:true`
+  3. 新建 `remote/origin/config/settings.json`：`{"version":1,"publicOrigin":"https://<node>.<tailnet>.ts.net","listenHost":"127.0.0.1","listenPort":3444,"allowedCidrs":["127.0.0.0/8"]}`（只允许这五个键；listenPort 避开 3080/3443）
+  4. 新建 `remote/origin/config/upstream.json`：`{"version":1,"mode":"external"}`（external＝本地端口监听起来即就绪，上游由桌面 WebServer 自己接）
+  5. 重启 App 才生效：`osascript -e 'quit app "DeepSeek Harness"'`、`pgrep` 取 PID 再 `kill`、`open -a "DeepSeek Harness"`，等约 12 秒；`lsof -nP -iTCP:3444 -sTCP:LISTEN` 要看到新进程在听（侧栏「移动访问」显示未勾选不影响 origin 通道，以端口 + 公网状态码为准）
+  6. 改指 Funnel：`/Applications/Tailscale.app/Contents/MacOS/Tailscale funnel --bg --https=443 http://127.0.0.1:3444`（不带 `https+insecure`），`funnel status` 核对 `/ -> http://127.0.0.1:3444`
+  7. 验证只认状态码：`curl -s -o /dev/null -w '%{http_code}' https://<node>.<tailnet>.ts.net/` 返 **401 `authentication_failed`** 才对（403=Host 没过仍指错端口；401=链路通、只差配对）。
+- 配对窗口管理接口是 `POST /api/mobile-access/remote/pairing/open`（默认 TTL 2 分钟、一次性）。**最短路是 CDP 在页面上下文直接 POST 它**，带桌面端管理头 `x-dsh-mobile-desktop-admin: dsh-app://app`（键值来自 client.js 的 DESKTOP_ADMIN_HEADER / DESKTOP_ADMIN_MARKER）→ 201 直接回 `{token,expiresAt,pairUrl,appKey,qrSvg}`，不需要点任何 UI：
+
+  ```js
+  fetch('/api/mobile-access/remote/pairing/open',{method:'POST',headers:{'content-type':'application/json','x-dsh-mobile-desktop-admin':'dsh-app://app'},body:'{}'})
+  ```
+
+  不带这个头才回 403 `forbidden`（别把 403 当成「接口不让用、只能点 UI」）。拿到 pairUrl 立刻容器 python qrcode 出 PNG + 纯文本链接一起发，整套 20 秒。局域网对应接口用另一个头 `x-dsh-mobile-web-admin: same-origin-json`。配对码只在网关内存里，磁盘上找不到。
+- **别从 `document.body.innerText` 正则抓 pair 链接**：页面正文含聊天记录，会把旧码一起抓出来导致假命中。用接口 JSON，或把范围限定到面板元素。
+- **管理 API 端口每次重启 App 都变**（见过 49203、53742），先 `lsof -nP -iTCP -sTCP:LISTEN | grep -i deepseek` 找；直连一律 401。origin 通道后端 `127.0.0.1:3444` 也服务 `/api/mobile-access/*`，POST 带 `Origin: <publicOrigin>` 仍 403，别指望 curl 开窗。
+- 页面上下文 fetch `POST /remote/pairing/open` 要带 `x-dsh-mobile-desktop-admin` 头（见上）；`GET /remote/status`、`/remote/devices`、`/remote/control` 同源 fetch 直接 200，是比点 UI 可靠的取状态方式。
+- **底层设备存储没有「加设备」入口**：设备就是 `remote/devices.json` 一条记录（`tokenDigest`＝43 位 base64url 设备 token 的 sha256），插件只在初始化读一次，手写文件得重启 App 才生效，而且手机 App 只认扫码/配对码、没有填设备 token 的地方——所以底层直加替代不了扫码，别答应成「不用手机动」。完整字段、cookie 名、CLI 能干什么见 `references/device-store-internals.md`。
+- CDP 求值的 node 必须用 `.../runtime/primary-runtime/dependencies/node/bin/node`；`.../runtime/bin/node` 是 sh 包装（`exec "$DSH_DESKTOP_NODE_EXECUTABLE"`），环境变量缺失报 `exec: : not found`；也可 `ELECTRON_RUN_AS_NODE=1 "/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness" <脚本>`。python websocket-client 连 9223 须带 `suppress_origin=True`，否则握手 403。页面 ws URL 每次重启 App 都变，先 `curl -s http://127.0.0.1:9223/json` 取。
+- 面板点法：`innerText` 为「生成配对二维码」的按钮有两个（局域网/远程），远程那个的 `parentElement.innerText` 含「复制远程配对链接」。App 重载后先落到「选择连接方式」卡片列表，要点文本以「自有反向代理」开头的卡片进详情页，再点生成。弹层里链接是纯文本 `https://<node>.ts.net/mobile-access/pair#instance=…&token=…`，过期提示形如「有效期至 2026/12/23 03:43:51」。
+- **别点「选择连接方式」里别的卡片/radio**（Tailscale Funnel、cpolar、cloudflared 等）：一点会弹 Electron 原生确认框，renderer 被阻塞，CDP `Runtime.evaluate` 整条 30 秒超时（别误判成页面挂了），`Page.handleJavaScriptDialog` 无效（回 `No dialog is showing`）。取消只能从 GUI 侧按键：`osascript -e 'tell application "System Events" to key code 53'`（Esc）后 eval 立刻恢复。**一旦回车确认就真的切走 provider**：`provider.json` 被写成 `tailscale`、`origin/control.json` 变 `enabled:false`、Funnel 回 502、远程要重新登录 Tailscale。恢复是写回 `provider.json` = `{"version":1,"provider":"origin"}`、`origin/control.json` = `{"version":1,"enabled":true}`、重启 App（`pgrep` 取 PID 再 kill，别 `pkill -f` 匹配到自己的 ssh 命令），约 10 秒后 `https://<node>.ts.net/` 返 401 才算回来。remote 已可用时点「自有反向代理」卡片也不会展开远程详情，别指望从 UI 面板看到远程块——直接用上面那个接口。
+- 桌面端界面状态看不清时直接截屏回来看：`ssh mac 'screencapture -x /tmp/s.png; sips -Z 1000 /tmp/s.png --out /tmp/ss.png; base64 -i /tmp/ss.png' | base64 -d > /opt/data/cache/scratch/s.png` 再 vision_analyze。macOS 的 `base64` 要 `-i 文件`（不接受管道 stdin），容器侧解码是 `base64 -d`；`scp -P 2222` 回传会 `Connection closed`，走 base64 更稳。
+- **交付方式：生成完立刻在聊天里发 QR 图片，别只给链接**（用户原话「你直接发我二维码，就生成出来之后马上发我」）。容器 python3 有 `qrcode` 模块：`qrcode.make(url, box_size=10, border=2).save(path)`，回复里带 `MEDIA:<绝对路径>`；链接同时贴纯文本备用。不要预先「测试」开窗（开新窗使旧码失效），过期就重新开窗、马上再发一张。
+- **配对成没成看设备表不靠猜**：`python3 -c` 读 `~/.dsh/mobile-access/remote/devices.json`，有新出现的 `label`（如 `iPhone · Safari`）且 `lastSeenAt` 是刚才的时间就是连上了；一台设备一次窗口，第二台（如 iPad）要再开一次窗再发。
+- iOS App 里「公网链接」填整条 pairUrl、「扫码连接」扫 Mac 屏幕上的码，实测都报「这不是有效的配对二维码」/连不上，且 `dsh-mobile.log` 没有任何手机请求（无新行＝手机根本没到服务器，别去查服务器配置）。pair 页面本身公网可打开（`/mobile-access/pair` 200，标题 Pair DSH mobile access），Safari 直接打开是备用路。
+- **配对这一步必须用户拿手机扫码，替不了**：回执里别写「你不用动」，先说清「还差拿手机扫一次码，二维码 2 分钟过期」，等他手边有手机再开窗。多步远程改动（改配置+重启 App+验证）按分钟报时长，别报「30 秒」。
+- Funnel 默认未开，Tailscale CLI 会打印控制台启用链接，只能机主在自己 Tailscale 账号里点（助手没有他的 Google 密码，别试图用邮箱代登）；全流程见 `tailscale-tailnet-ops` 技能。
+- 插件自带的远程访问（自带云梯/Funnel 组件）也要过同一道控制台启用门，不是装上就能公网。
+
 ### 不点坐标、直接调插件管理 API（CDP）
 界面上找不到入口/点了没反应时，最靠得住的是用 CDP 在页面上下文里 fetch（`dsh-app://app` 协议处理器会带认证，同源 fetch 直接通）：
 
@@ -167,6 +200,9 @@ curl -s http://127.0.0.1:9223/json | python3 -c 'import json,sys;print(json.load
 - 想屏幕少堆行 → 改 DSH 自己的指令文件（**不是** `/opt/data/AGENTS.md`，那是 Hermes 的，DSH 明确不读）。真正生效的只有两处：用户级全局 `$DSH_HOME/AGENTS.md` = `<本机凭据文件>/AGENTS.md`（对所有 DSH 会话生效，包括手机端起的所有 session），以及项目级 `AGENTS.dsh.md` / `CLAUDE.dsh.md`（路径来自 `cordis.patch.yml` 的 `agent-instructions.instructionFileCandidates`）。在全局文件里加一节「手机屏幕只给人话」：只写结论和下一步、不列步骤不贴命令、多步并成一条命令、超 1 分钟的活先回一句再丢后台、详细结果写文件只给路径。新会话才吃到改动，旧会话不追溯。改完验证：解压一条改后新建的 `session.v*.jsonl.zstd`，grep 新加的标题短语能命中，才算真加载（此前那条会话里搜「工程执行体规范」就是判据）。
 - 想彻底只见人话 → 另做简洁手机页（`/ds/` 工作台那条路，只放进度与人话结果）。
 - **别把 DSH 会话跑的活说成 DSH 自己的规矩**：截图里那种「XX 体验审计」会话是 DSH 在服务器上执行的一条普通会话，审计对象是另一个项目；改 `<本机凭据文件>/AGENTS.md` 改的是 DSH 自己。回话时点明对象（「服务器 DSH 的全局规矩」）别混成被审计的产品名，也别把产品名说岔（名字以审计报告标题为准，先读文件再开口）。
+
+## 两个 DSH 实例互通（跨机派活/台账）
+远程配对只是把手机接进来了；要让服务器 DSH 与本机 DSH 互相派活、回收结果，走另一套（任务台账 + bridge，含两端 `dsh headless` 无头执行路径），见 `dsh-cross-host-bridge`。
 
 ## 维护
 - 后台 `dsh web` 可能留多个进程 / 迟到日志（输出旧地址 3080/3081/3082）；只要公网入口 200 + 大肥鱼能回话就是好的，别反复重启。
