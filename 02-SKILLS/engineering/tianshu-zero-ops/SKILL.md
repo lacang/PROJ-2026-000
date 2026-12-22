@@ -24,12 +24,24 @@ metadata:
 - 屏幕只有 320×170：汇报只写结论和下一步，不列步骤不贴命令。
 - 界面改造的硬口径（主人定的）：① 没文字输入的界面（菜单/列表/选项/结果页）方向键直接上下左右选，不用 FN 不用组合键；只有真正的文本输入框才保留 FN 层，失焦立刻收回。② 录音时长按分:秒显示，能超过 60 秒（3 分钟、5 分钟都行），不做固定短上限。③ 会停留很久的常驻页（信息屏各页、占卜/起卦页）角落必须放 WiFi、电量、时间，小字贴角、不抢主内容；设置这类短暂页不用加。状态取系统真实值（离线/无 WiFi 要有区别显示），不许画假值；各页共用一个绘制函数。
 
+## 说人话时的词义（被骂三次才对上的坑）
+- 主人说「服务器上跑的进程 / 任务」＝ 任务卡（DSH 派活、工程交接里的卡），不是 systemd 服务、不是 cron 定时任务。答成服务列表或 cron 列表会被骂。他问「还有哪些要跑」就是问还有哪些卡没派/没做完。
+- 「蜂群」＝ 多张卡并发；但真机卡必须串行（同时抓屏/注入按键会互相打架，验收数据作废），能并行的只有不碰真机的服务器侧卡。
+- 语音转写会有同音怪词：「发疯群」＝ 蜂群，「发份」「派群」同理。按音往项目黑话上对，别照字面理解或反问半天；真拿不准才一句反问。
+- 派卡套路：在 `08_System/工程交接/` 写 `NN_任务卡_*.md`，再写 `/opt/data/scripts/dsh_chainNN.py`（background subprocess 调 `bash /opt/data/scripts/dsh_bridge.sh "读任务卡 X 并立刻执行…回执写到 Y"`，完事 POST `127.0.0.1:8652/send` 带 `X-Mirror-Token` 微信回报），用 terminal(background=True) 起；别用 nohup，工具会拒。
+- 需求单：`09_Projects/掌机相机钦天监/需求单-天枢Zero改造-20261222.md`（12 条）。0.4.21 已交付 10 条；未做两条：空闲切信息屏要 3 分钟（代码 `IDLE_INFO_DEFAULT=75`，选项最大 120）、朗读歌词式高亮跟读（代码里没有）。
+- 2026-12-22 爸爸定：语音链路（文字聊天自动朗读 + 实时半双工）是 P0，持续投资源，只许快和稳，声线不动。
+- 2026-12-22 爸爸定：小海豚 ZeroSub 定格在 `0.18.18-community3` 功能版，橙黄+海豚版已回滚，不再做可爱化。
+
 ## 代码与通路地图
 - 源码仓：GitHub `lacang/PROJ-2026-116`，主文件 `zero.py`（设备 UI/语音拼接）、`speech.py`（服务端语音工作进程）、`gateway.py`（服务端强制命令入口）。**没有单一「当前源码」路径**：`/opt/data/tianshu-116` 可能停在旧版（0.4.8）；活跃开发在 `/opt/data/tianshu-116-work/worktrees/<分支>`（`feat_ui-0.4.16`、`dsh_qintian` 等）。动手前先对齐版本，见「已查实的坑」。
 - 设备：`ssh zero`（`admin@100.92.67.38`，key `<本机凭据文件>/id_zero`）。安装包 `tianshu-zero-next`；主程序 `/usr/bin/tianshu-next`，辅助模块 `/usr/lib/tianshu-next/`（`ui.py`、`console43.py`、`pinyin.py`），配置 `~/.config/tianshu-next/`（`threads.json` 是会话历史）。
 - 服务端：宿主机 `ssh -i <SSH私钥路径> root@<服务器IP>`，代码在 `/opt/tianshu/`。设备用 `tianshu@100.85.55.62` 的 SSH 强制命令进来，实际执行 `sudo -n /usr/bin/python3 -I /opt/tianshu/gateway.py`（`gateway.py` 本身不可执行，要测就得照这个命令行跑）。
 - 语音进程用 `/opt/c152-bridge/.venv/bin/python -I /opt/tianshu/speech.py`，豆包封装在 `/opt/c152-bridge/c152_bridge/doubao_voice.py`（`DoubaoDuplex`）。语音一类的 rpc 有 `/run/tianshu-speech.lock` 串行锁，等 2.5 秒拿不到就回「服务正忙」。
 - 后台 DSH 任务卡会直接改 `/opt/tianshu`（看 `ls -lt /opt/tianshu` 的 mtime 和 `ps aux | grep 'dsh headless'`）。测线上进程前先看一眼有没有人在改，避免把别人的中间态当结论。
+- 2026-12-22 起设备与生产服务端同步到 **0.4.21**（非阻塞实时交互：不丢话/打断/纠偏/taskd 长任务）。生产多了一个 systemd 服务 `tianshu-taskd`（`/opt/tianshu/taskd.py`，socket `/run/tianshu-task.sock` 600、DB `/var/lib/tianshu/tasks.db` 600，清旧事件=停服务删 DB+socket 再起）。`speech.py` 不是常驻服务，由 `gateway.py` 每次连接 `os.execv` 启动，所以部署它几乎零影响窗口。部署前备份 `/opt/tianshu.bak-<日期>-<旧版本>/`。设备端与服务端协议版本必须同步升（v2 控制帧），只升一边真机就哑。
+- 声线定案（2026-12-22 爸爸定）：音色/语速固定现版不再调，语音任务只许修延迟、断读、杂音、音量。
+- 远端与发布：gh token 在 `<本机凭据文件>`（lacang，scope repo，**缺 workflow 权限**——仓库含 `.github/workflows` 时要临时 deploy key 推）；推送用 `GH_TOKEN=$(cat <本机凭据文件>)`，别把 token 写进 `.git/config`。天枢 release 挂 deb+SHA256SUMS，旧 main 先打 tag 保回滚。
 
 ## 语音实时对话纪律（最高优先级）
 - 语音轮里**禁止先调工具再开口**：先出声，不沉默超过 2 秒；不许「嗯 / 我去查」之后就调工具没影。
@@ -41,15 +53,28 @@ metadata:
 
 ## 读主人在 Zero 上说了什么（「我刚在 Zero 上跟你说的」）
 - 主语是「Zero 上面发的」= 去读设备 `~/.config/tianshu-next/threads.json`（`ssh zero`），不是 `session_search`、不是微信历史。
-- 结构：顶层 threads 列表，每条有名字、`agent` 字段（`hermes` 是主对话线程，空的是快速/无 agent 会话）、`turns`（role/content）。**语音没发出去的草稿另存在草稿字段里，不在 turns 中**——只抽 turns 会漏掉他最新说的那条，必须连草稿一起抽。
+- 结构：顶层 threads 列表，每条有 `agent` 字段（`hermes` 是主对话线程，空的是快速/无 agent 会话）、`turns`、`draft`、`date`；每个 turn 的键是 `q`（用户原话）/`a`（回复）/`state`（如「未收到回答」「已停止接收」）/`voice`，不是 role/content，按 q/a 解析。**语音没发出去的草稿在 `draft` 字段里，不在 turns 中**——只抽 turns 会漏掉他最新说的那条，必须连草稿一起抽。
 - 用 python 拉下来按线程抽全部 user 消息（rsync/scp 到 scratch 再解析，别在设备上跑粗 grep），把长语音里逐句的抱怨整理成编号清单再发回微信让他确认；他骂「你他妈去读一下」时先给一句「在读」再发清单。
 - 同一份文件里的抱怨就是后续任务卡的原始需求：整理清单时顺手把每条标成 语音交互 / 界面 / 派单规矩 三类，派卡直接照着抄。
 
 ## 语音链路排障法（先量再改）
+- 事后追查类问题（「刚才 X 点设备忽然自己说话 / 语音断了」）不走复现，走四层取证：gateway.log 的 `tianshu:voice:main` → `state.db` 的 messages → 宿主机 `/var/lib/tianshu/tasks.db` → auth.log 的 gateway.py 连接时刻，见 `references/voice-session-forensics.md`。
+- 主人说「说话好卡」先分层量，别先怪设备：`agent.log` 的 `[tianshu:voice:main] conversation turn` → `response ready … time=Xs api_calls=N`，再看该轮 API call 的 `in=` token、`cache=` 命中、`latency=`。实测普通轮 2.9s 里模型首 token 占 1.4~2.9s、每轮输入 3.8 万 token（缓存命中 3.5 万）；设备侧转写回传 0.19s、Ctrl→首帧 0.8s、TTS 首音 0.4~0.7s。大头是每轮全量系统提示（核心提示＋技能目录＋记忆），不是设备上下文；压延迟第一手段是给语音通道裁系统提示（改 config 要重启网关才生效，写回执标「待主会话执行」，别自己重启）。工具轮 5~14s 另算。
 1. `ssh zero` 看实装版本：`dpkg -l | grep tianshu`，读 `/usr/bin/tianshu-next` 的 `speak()` / `tts_parts` / `tts_batches`，确认走的是哪条 op（老版 `tts`，新版 `tts_stream`）。
 2. 直接拿主人在抱怨的那条消息当测试文本：设备 `~/.config/tianshu-next/threads.json` 里的 turns，写个小脚本 pull 到 `/tmp/long_msgs.json`。
-3. 在宿主机按设备同样的切分函数跑 `tts_stream`，按 `bytes/48000` 换音频秒数计时长；单段跑一遍、整批跑一遍、边界探针跑一遍（见 `references/voice-chain-repro.md`）。
+3. 在宿主机按设备同样的切分函数跑 `tts_stream`，按 `bytes/48000` 换音频秒数计时长；单段跑一遍、整批跑一遍、边界探针跑一遍（见 `references/voice-chain-repro.md`）。要主人亲耳听、或验设备整条链路，用 `scripts/tts_real_device_test.py` 拷到掌机后台重放（同一条 `speak()` 路径，真出声音）。
 4. 报错只给泛化文案（设备侧「朗读失败 · F4 重试」/服务端 `emit(error=...)`），要看真错误必须直接调 `speech.py` 里的 `stream_tts` 等价逻辑，把异常原样打出来。
+
+### 每句回复都成了「已派后台，好了叫你。任务 xxx」——空闲压缩把语音回合掐成派单循环
+
+- 现场：设备上每说一句（常是「喂」「你好」）回的永远是同一句「已派后台，好了叫你。任务 xxx」，taskd 任务每 ~12 秒多一条且多停在 pending，看着在派活其实一句没处理。
+- **这句不是模型说的**：来自宿主机语音桥的 `receipt_message()`（`/opt/tianshu/voice_task.py`，grep「已派后台」必中）——语音回合被判失败后它建 taskd 任务并把回执念出来，再由设备 TTS 读给主人听。所以 `state.db` 的 assistant 行里 grep 不到「已派后台」，不能拿「库里没这句」判它没发生；要看的 assistant 行内容是 `Your request was not processed. Send it again…` 这种中止占位。
+- 根因链：语音会话固定 `tianshu:voice:main`，光系统提示＋记忆＋技能目录基础上下文就 3 万多 token；会话空闲 ≥15 分钟后第一句话会在回合开头触发 idle compaction，阻塞超过设备 10 秒超时窗 → 设备先断（`SSE client disconnected; interrupted agent task`）→ 回合被中止、留一条「未处理」占位 → 语音桥把这当失败，改走 taskd 派活并念回执 → **设备麦克风把回执听进去当成新一句话送回** → 再压再断。
+- 查证三处：该会话最近 assistant 行内容；`gateway.log`/`agent.log` 该会话同时段的 `compression` 与 `SSE client disconnected`；`tasks.db` 里 `created_at` 间隔与 prompt 是否都是「你好」类短句。
+- 修法三件事都要做（服务器侧）：① 备份该会话 `messages` 为 JSON 到 scratch 后**整会话全删**、`sessions.message_count=0`（保留 session 行；FTS 由触发器自动同步，不用手清；`sessions` 表没有 `updated_at` 列）。只删脏轮不够——残留的旧 assistant 行会让下一句回复接着提旧事；② `config.yaml` 顶层写 `platforms.api_server.channel_overrides["tianshu:voice:main"].idle_compact_after_seconds: 0`，并用 `load_gateway_config` + `_get_channel_override(cfg, Platform.API_SERVER, 'tianshu:voice:main')` 回读确认有值；③ 延迟重启网关（`sh /opt/data/scripts/restart_gateway.sh 15`，别再内联 `&`/nohup，工具会拒），看 `gateway-starts.log` 多一行。
+- 配置只能消掉「空闲自动压」。模型对「关于语音链路/状态」这类问题仍可能自己决定调工具，同样会走 taskd 派活；那类看 tasks.db 的 prompt 与来源，按 `voice_task.py` 的触发条件走，不靠改提示词猜。
+- **只改配置 + 重启网关不够，环路会靠任务通知续命**：清会话、关空闲压缩、重启网关后若设备仍不对，先查 `state.db` 里语音会话的最新 user 行是不是「后台任务完成」「已派后台」这类**设备 TTS 自己的话被麦克风又录回去**（设备无回声消除）；再查 `tasks.db` 里旧任务（`state` / `delivered` / `speak_pending`），确认没有排着队要念的通知。残留通知不清，语音会话每句都会当成新指令去调工具、超预算、再派活。收尾顺序：停回声源（清 taskd 旧任务/未念通知）→ 再清一次脏会话 → 再看日志有没有新的 escalation。
+- 根治在服务端 `speech.py`：语音轮强制「先出声、不先调工具」（工具一律异步），不靠提示词约束模型。此改动已部署到 `<服务器IP>:/opt/tianshu`（改前备份 `/opt/tianshu.bak-*`），真机注入按键＋注入麦克风验过一轮（出字 48 字、8.82 秒读完、无报错无断连，设备 APPLaunch 自动拉起）；回执 `08_System/工程交接/28_天枢语音断读修复_回执_20261222.md`。注入验收不等于真人手按，仍要请主人按 F7 亲耳确认。
 
 ## 已查实的坑
 - **改之前先对齐版本**：拿设备 `/usr/bin/tianshu-next` 的字节数 / md5 / 内嵌版本号（`grep -o '0\.[0-9]*\.[0-9]*'`、`dpkg -l | grep tianshu`）跟本地比对，`ls -lt /opt/data/tianshu-116-work/worktrees` 取 mtime 最新、`zero.py` 字节数一致的那棵，只改它。旧树里查到的缺陷（`text[:240]`、非流式 `tts`）设备上可能早就修过了——先 grep 设备的二进制确认现状再下结论，别把旧树当现状；万一改错树立刻 `git checkout -- <file>` 收回，别把旧树的小修补留成噪音。
@@ -59,3 +84,6 @@ metadata:
 - 设备 `speak()` 是一条常开的 `aplay` 管道把多批音频串起来读，轮换会话时不要关 aplay，听感才不断。
 - 设备 ssh 登录会打印一行「SSH may not work until a valid user has been set up」，是 banner，不是失败。设备登录也可用 askpass：`SSH_ASKPASS=/opt/data/cache/scratch/ap_zero.sh SSH_ASKPASS_REQUIRE=force setsid -w ssh admin@100.92.67.38 ...`。
 - 测长语音要在宿主机跑（设备只管播放），别把测试塞进主会话前台。
+- 掌机只有 352 MB 内存：验收脚本在设备上读 30 MB 监听日志会触发 OOM、设备异常重启；分析放宿主机，设备上只留轻量采集。
+- 验收常用 uinput 注入同键码代替手按，样本 PCM 经 memfd 喂麦克风代替真人说话——报告里要写明这两项不算真人验收。同理，用 `scripts/tts_real_device_test.py` 重放同一套 `speak()` 路径是真机播放验收，但没按 F4，也不是真人按键验收：报告要写清口径，并请主人听完回一句「有没有读完、中间断没断」。
+- 远程后台起设备脚本别写 `ssh zero "nohup … & sleep 3; cat log"`：ssh 会等通道关闭而挂到超时（进程其实已经起来了）。用 `setsid nohup … > log 2>&1 < /dev/null &` 单独起，下一轮再 `ssh zero "cat log; pgrep -af …"` 读进度。

@@ -47,6 +47,23 @@ for i, part in enumerate(parts):
 - 单条 500 字：71.3 秒时 55000000。
 - 16 段 × 1.6~1.8 秒音频（累计 29 秒）：全成。
 - 报错后新开会话连跑 3 段：正常。
+- 轮换修好后的真机重放：482 字长回复 → 11 段 → 1 批 → 71.1 秒音频，done=True、无 error、aplay rc=0，一次性读到底（设备 `speak()` 同一条路径，见 `scripts/tts_real_device_test.py`）。
+
+## 设备端真机重放（要真出声就这条）
+
+宿主机探针只证明服务端能吐多少秒；要让主人听见、要验整条设备链路（切分 → ssh mux → aplay 管道 → 喇叭），就把 `scripts/tts_real_device_test.py` 拷到掌机 `/tmp` 后台跑，日志写 `/tmp/tts_real_test.log`：
+
+```
+scp scripts/tts_real_device_test.py zero:/tmp/
+ssh zero "setsid nohup python3 /tmp/tts_real_device_test.py > /tmp/tts_real_test.log 2>&1 < /dev/null &"
+# 等 70~100 秒后
+ssh zero "cat /tmp/tts_real_test.log; pgrep -af tts_real_device_test"
+```
+
+- 文本默认取 `threads.json` 里最后一条 >400 字回复；要指定就 `--text` 从 stdin 喂。
+- 判定：每批 `done=True err=None rc=0`，`total_audio` 超过 60 秒仍无 55000000 才算通。
+- 设备 UI 空闲时不占音频设备，可以直接跑；跑的时候主人在听，报告要问他「有没有读完、中间有没有断」。
+- 这是真机播放验收，不是真人按键验收（没按 F4）——报告里要写清这一点。
 
 ## 边界探针
 判断「是不是会话级上限」就用短句连发到失败，记累计音频秒数；再开新会话续跑验证可恢复。这类探针一次 1~2 分钟，放后台。

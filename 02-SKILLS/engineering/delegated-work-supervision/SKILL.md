@@ -96,6 +96,8 @@ metadata:
 
 ### 用 dsh headless 派活：别套 nohup，别用吞错误的 bridge
 
+- **派单必须写明「不许自己重启容器/常驻服务」的红线。** 执行体拿到宿主机 root SSH 时会自己 `docker restart hermes-gateway` 去让补丁生效，结果网关、当前会话和它自己的会话一起被杀，用户消息直接中断。每张派给 DSH/Codex 的任务卡固定写死：严禁 `docker restart/stop/kill/rm` 任何容器，严禁 kill 或 `systemctl restart/stop` 任何常驻服务（hermes-gateway、c152-*、dsh-web、tianshu-taskd、cutflow-watcher、relay），严禁重启宿主机；需要重启才能生效的改动只写进回执「待主会话执行」，由主会话统一处理；只允许改本任务目录/设备端文件。prompt 和仓库任务卡两份都写（不写只在 prompt 里或只在卡里），起跑前检查卡尾有这一段。**回执里标「待主会话执行」的项不是挂账**：回执一落地，主会话当回合就把能做的做掉（装 deb、真机取证、补报告），别等用户催；用户说「全力推进」时尤其要把留在主会话那一步自己执行完。并行卡可能在同时装同一台掌机，装前 `sudo fuser /var/lib/dpkg/lock-frontend` 或重试 dpkg，别把 lock 报错当包坏；动设备前备份用户数据（sqlite/配置）并在报告里写回滚包路径。
+
 - **派 DSH 任务默认走网关（用户 2026-12-21 定的通道）**：手机 App 的「进行中」只认 `dsh web` 网关登记的 `live` 会话，直接起 `dsh headless` 的会话在 App 列表里是 `live:false`。网关接口在 `http://127.0.0.1:3080/m/api`（`x-mobile-token` 头），列表/建会话/发消息的字段、token 文件路径和未证实项见 `weixin-dsh-bridge` 的 `references/headless-io-and-gateway.md`「派单走网关」节。首次用先建一条测试会话、回读 `GET /m/api/sessions` 的 `live:true` 再投正式任务；真要退回直起 headless 时，回复里明说 App 里看不到进行中。
 
 `bash /opt/data/scripts/dsh_bridge.sh "问题" [session_id]` 是转给 dsh headless 的便捷脚本，但有两个坑（2026-12-01 实战）：
@@ -109,6 +111,7 @@ metadata:
 - 派完先确认日志非空、产物落盘；bridge 的「跑完」和 dsh 的自述都不是事实（见铁律三）。
 - **容器重启/升级后，重启前挂的 dsh headless 会在几秒内直接死掉**：容器内代理 `127.0.0.1:7890` 比网关起得晚，dsh 一连不上就报错退出，界面上留下一条「已停止」的死会话。重启后不能只看 `pgrep` 当时还在，过几分钟回读 `run_dsh.log` 末行；重拉前先 `curl -s -o /dev/null -m 5 -w '%{http_code}' -x http://127.0.0.1:7890 https://api.github.com/` 确认代理通。死会话照 `references/dsh-session-progress-reading.md` 的清理节删掉。
 - **用户一段/多段语音说完一个方向时，先合成一张任务卡再派，别让每段话各起一条 headless。** 派之前先 `ps -eo pid,lstart,cmd | grep '[d]sh headless'` 看有没有同仓库的线在跑（连 worktree 路径、分支名一起看：同一 worktree 上同分支起两条线照样互踩）；有就 `pkill -TERM` 掉（连 node 子进程一起），把几段需求合并重写进同一张卡，只重起一路再回执。碎片化的特征：同一两分钟里冒出三四个 session 目录、各自读着不同版本的卡——它们改同一批文件会互相覆盖，回执也收不全。
+- **后台完工通知默认走个人微信**：`POST http://127.0.0.1:8652/send`（`X-Mirror-Token` 读 `<本机凭据文件>`）由宿主机 systemd `c152-weixin-send-gateway.service` 起的 `weixin_send_gateway.py` 承接，2026-12-22 起先解析 `weixin` 平台 DM、没有才退回 `wecom`（爸爸要求「这种通知都走微信」）。改完脚本必须重启承载它的 systemd 单元 `c152-weixin-send-gateway.service`（在宿主机上，`ssh -i <SSH私钥路径> root@<宿主机> systemctl restart c152-weixin-send-gateway`）才生效；容器内手工 `python3 weixin_send_gateway.py 8652` 起的那个会随会话结束死掉，不要拿它当长期通道，改完立刻用 `systemctl is-active` 确认。重启后先 `curl /healthz` 返回 `{"ok":true}`，再拿 `<本机凭据文件>` 真发一条 `POST /send` 拿到 `{"ok":true}` 才算通。通知正文里的路径别让下划线裸着（部分渲染会把 `_` 吃掉，`05_Reports` 变成 `05Reports`），要么包进反引号、要么改写成无下划线的说法。
 - **notify_on_complete 不可用的会话（api_server 一次性会话）里起后台活，要另挂一个进程看门狗来送通知。** `terminal(background=true, notify_on_complete=true)` 返回 `async delivery unsupported on this session; notify_on_complete/watch_patterns disabled` 时，完工不会有任何回流，用户等不到消息。做法：拷一份现成的 notify 脚本（`/opt/data/scripts/dsh_life_notify.py` 模板：轮询 pid、超时上限、从回执文件抽「结论/总结」段、POST `http://127.0.0.1:8652/send` 走微信网关、令牌读 600 文件），改 REPORT / LOG / 默认 PID 三处，`ast.parse` 过一遍，再 `terminal(background=true)` 起 `setsid nohup python3 <脚本> <pid>`。收尾两个方向都核：进程没了 + 回执在 = 报结论，进程没了 + 回执不在 = 报卡在哪。
 - **别对 `/opt/data` 做无过滤的递归 grep**（`grep -rl '<key>' /opt/data`）。数据目录里有 state.db、会话 zstd、缓存和几十万行日志，跑满 180 秒超时还拿不到结果；查凭据/字符串出现位置就 `-l`/`--include` 限到具体子目录（`scripts/`、`workspace/08_System/`、`.env`），或先用 search_files 列目录缩小范围。**搜 2–4 字符的短 ASCII 按键标签（`WS`、`W/S`、`F6`）尤其危险**：会命中 `.obsidian` 插件压缩 JS 和重建脚本里的 base64 块，吐几 MB 把上下文撑爆。先 `search_files (target='files')` 定位到项目源码目录，再 `grep -rn --include=*.py <token> <目录>` 只看命中行号。
 - **给跑着的 headless 追加要求：改卡 + 重起那一路，别另开一线。** headless 的 prompt 只在起跑时读一次，中途没法往里注话。用户说「还有 X、一起修」时，把 X 追加进同一张任务卡（同一批文件不能两条线一起改）；会话刚起、还没落改动的阶段直接改卡后重起，成本最低。要真续同一条会话用 `dsh headless --session-id <id>`（`--help` 里有），别对同一个 session-id 并行开两个进程。
@@ -450,6 +453,10 @@ ps -eo pcpu,rss,etime,cmd --sort=-pcpu | head -6
 - 杀就杀**父进程**，子进程会跟着退；不要用 `pkill -f <关键词>`——模式匹配到你自己那条命令就会自杀，命令返回 SIGTERM 而你以为它成功了。
 - 光杀不够，要挂清理规则：无头浏览器跑超 3 小时自动收、过期缓存按天清，**干活才输出、不干活保持空 stdout**，用 `no_agent` 定时任务跑。
 - 回答用户时拿前后两个数对比（132% → 24%、1.7G → 1.0G），并把“升级服务器”的判据一起给出（内存 >6G、并发 agent >3、批量 >N 条/天）——**判据一条没到就不升级**。
+
+**有人问「配套/功能都完美了吗」时，先把「审计给的建议」与「已经真做出来的」分开摆。** 审计报告的推荐路线只是方案，配套条目（共同入口、共享码库、改端口、术语统一）往往一个都没落；再单列两类未验项：硬件缺件导致根本测不了的（缺扩展帽/缺实卡/缺真人遥控器）、以及软件上物理互斥的（两套不能同跑、内存余量没测）。三样分清再回答，不许把报告标题里的「完美配套」当结论转述。
+
+**用户用光溜溜的数字指项目（「优化 117」「看一下 116」）时，那是 GitHub 项目号 `lacang/PROJ-2026-<号>`，不是本地任务卡序号**（本地任务卡只排到 4x）。先 `ls 08_System/工程交接/ | grep -E '^117'` 空手就转去查仓（GitHub API 搜 `PROJ-2026-117` / `git clone https://github.com/lacang/PROJ-2026-117.git` 读 README、docs/、src/ 摸现状），别硬套成第 117 张卡去找。
 
 ## 反模式清单
 

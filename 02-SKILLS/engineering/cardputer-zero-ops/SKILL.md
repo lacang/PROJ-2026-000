@@ -50,6 +50,7 @@ metadata:
 - 主板是树莓派 CM0（Raspberry Pi Compute Module 0），无线 brcmfmac 只有 **2.4GHz**，唯一上行是 `wlan0`（NetworkManager 连 `Xiaomi_AEA1`）+ 其上的 `tailscale0`，`ssh zero` 走 tailscale。**没有 5GHz 硬件**：Flipper 圈的 5G BW16（RTL8720DN）玩法做不了，除非外接模块。
 - 测 WiFi 功能（监听模式 / 建热点 / deauth）先做保险：备份 `/etc/NetworkManager/system-connections`，挂一个 5 分钟自动恢复任务（`nmcli radio wifi on`、`nmcli con up Xiaomi_AEA1`、`iw dev wlan0 set type managed`），每步测试前确认恢复任务在，测完再取消；顺序上 WiFi 项排最后，前面几项别用网络。
 - 无线能力边界（给两套固件派功能用，社区报告 2026-12-21 核对过）：内置 CC1101 Sub-GHz 300–348 / 387–464 MHz 能收能发，凡 CC1101 能做的（Sub-GHz 协议、滚动码体检、RF 识别、猎狐 RSSI、屏蔽测试、门禁车库全码段、抓录重放）都按内置实现，不要标「需外接」（爸爸原话「硬件如果 cc1101 能用的就弄上去」）；内置网卡不能 monitor/空口抓包；Hardnested 求解要 >1GiB 内存，本机只有约 352MiB，只能采集 nonce 外送求解；单机一颗 ST25R3916 做不了 NFC 中继；没有 125kHz 线圈；ST25R3916 不能模拟 NFC-B/V；ISO15693 能写不能模拟。这些做不到的在界面里放中文说明，不造假数据。
+- **板上姿态传感器**：BMI270（加速度计 + 陀螺仪，I²C 0x68）+ BMM150（磁力计，I²C 0x10），内核走 `dtoverlay=bmi270_bmm150_overlay`，用户空间读 Linux IIO（`/sys/bus/iio/devices/*` 的 `name`、`in_accel_*` / `in_anglvel_*` / `in_magn_*` 的 raw/scale/offset/mount_matrix）；小海豚/ZeroSub 的姿态功能就是靠这套真机读到数的。传感器项目（如 `lacang/PROJ-2026-117` 离线中国传统罗盘，0.1.1 只有手输角度、0.2.0 起接了 IIO 真实传感器层）做“接真实陀螺仪”时，按 IIO name 与通道组匹配、不锁死 device0/2，读数要带来源（手动/模拟/实测不许冒充），未校准/缺传感器要退回手动并显示原因。
 - 两套改过的固件源码在 `/opt/data/cache/scratch/hanhua/bruce/CardputerZero-main`（布鲁斯）与 `hanhua/dolphin/ZeroSub-main`（ZeroSub），成品 deb 在 `hanhua/out/` 与 `zero_fill/out/`；这些都是同一台掌机的应用，SSH 通道与上面相同。
 - **绝不能把 ZeroSub 叫「小海豚」**：「小海豚」是 Cardputer ADV 的 Flipper Zero 移植固件（源码 `ElicoftZ/Flipper-Zero-meets-M5Stack-Cardputer`，开机有海豚吉祥物，资料在 `09_Projects/ATHENA/09_Projects/ADV-MSP/`），ZeroSub 是另一款 Zero 上的 Sub-GHz/红外/NFC/IMU 工具（`csaboka21/ZeroSub`，图标是波形不是海豚），两者毫无关系。爸爸要在 Zero 上看原装海豚（能交互那只）是原版 Flipper Zero Unleashed 固件的桌面吉祥物：在 Zero 现有 Linux 里跑 cz-unleashed（QEMU 模拟 STM32WB55）就能出，**不用双系统**，做法见 `references/zero-flipper-emulator.md`；ADV 的 mostly-a-Flipper 是硬件固件，Zero 刷不了。社区昵称先拿 README/图标核对再贴标签，贴错会被骂；爸爸说「要原装 X」就是上游原版，不要拿自造的社区改版充数。
 - **同一时刻只能有一个 `tianshu-next`**：验证脚本再拉一个实例会抢 `/dev/fb0`，让用着的那个画面卡住不动。用户说「天枢 UI 卡住了」先 `ssh zero 'ps -eo pid,etime,args | grep "[t]ianshu-next"'`，有第二个就杀掉副的（别杀第一个），再杀拉它的探测脚本。
@@ -59,6 +60,7 @@ metadata:
 - 定位是「放在 Zero 设备上的一个 ChatGPT」：普通人拿起来就能问、能聊、能看回答；交互要简单、便捷、舒适。
 - 审页面/交互按这个口径判：每个面板、按钮先问「对聊天有没有用」，开发者调试向的（终端镜像、文件浏览、token 门禁、二维码分享等）判鸡肋或该藏；再看从打开到能提问几步、45×10 小屏可读性、输入/发送/换行、滚动与长文阅读、错误提示、断线重连、语音有没有。
 - 工具箱类 app（布鲁斯、ZeroSub 这类）的验收口径是**逐个功能审**：按菜单表把每个菜单项都进一遍，逐条给结论并分三类——可用 / 受硬件限制（没插扩展帽、无外设，写清缺什么）/ 真 bug（能修当场修），配截图和日志证据；别只盯 journalctl 里的报错就交差，也别把「未检测到扩展帽」当 bug。日志里真正要查的是应用自身报错（如截图保存失败），先分诊再下手。
+- **同机能装的几款工具箱（布鲁斯、ZeroSub 等）各自独立调优，不合并**：审计/对比报告里的整合路线（共同启动器、交叉跳转、共享码库、统一端口与术语）只是选项，不是授权；用户说「各自调到完美状态就行」时，只在各自仓库提分支修自己的 bug/缺口，不跨仓改、不加共同入口、不动对方数据与主题，硬件缺件的如实写未验。
 - 商店里的 AI 客户端候选：AgentZero（Pi 包装，WebUI + 终端镜像）、XiaoZhi（语音）、Clawputer（Claude Code）、Hermes Gadget / TinyHermes（对接本机 Hermes）、KimiRC、DeepSeek harness TUI。
 - 天枢交互口径（用户已定，待实现）：只留三个界面——聊天主界面、语音聊天界面、设置界面；派发 / 任务两页可删（删前只读审计依赖）。语音不要按住说话，改成短按开始、再按结束并发送；录音时长按分:秒显示、支持到数分钟；实时转写字幕与读秒分两块并在视觉上区分，转写时加一个小入场动效。钦天监 Zero 版两个主页面（多版本信息屏 + 命理排盘摇卦）作为入口融进天枢，适配已做好不重写。
 
@@ -103,6 +105,7 @@ metadata:
 - 删错了要装回来：天枢源码和成品 deb 都在 `/opt/data/tianshu-116/`（`build-next.sh` 出 `tianshu-next.deb`，desktop 与图标随包走，`dpkg -i` 一步恢复）；传 deb 用 `ssh ... 'cat > /tmp/x.deb' < 本地.deb` 再 `sudo -n dpkg -i /tmp/x.deb`。
 - 装第三方 / 社区固件 deb（布鲁斯、ZeroSub 等）：`ssh 'cat > /tmp/x.deb' < 本地.deb` 再 `sudo -n dpkg -i` 两个包一次装完；装完看菜单名，上游 .desktop 常常没带 `Name[zh_CN]`（布鲁斯就是 `Name=BruceCardputerZero`），在 applications 里补上 `Name[zh_CN]=布鲁斯` 再重启启动器，用户认的是中文名。装完核对 `ls /usr/share/APPLaunch/applications/*.desktop | wc -l` 的增量应是 2。
 - 判断一个应用有没有装好、能不能看见界面，别只看进程活着：`sudo -u admin env XDG_RUNTIME_DIR=/run/user/1000 timeout 6 <bin>` 跑起来后马上抓帧缓冲看屏（`scripts/zero_fb_capture.py`），或查 `journalctl -b | grep -i <app>`；「进程 6 秒没退」不等于界面正常。读 .desktop 要读全文件（read_file），只看尾部会漏掉前面的 `Name=`/`Name[zh_CN]`，误判成缺中文名。
+- **应用自带离屏渲染回放时，优先拿它做真机取证**：如 117 罗盘支持 `proj-2026-117 --render "1 ESC M M C C" /tmp/shot.png`（字符串是按键名序列，逐键回放后出 PNG），装上就能在真机上跑真实传感器（渲染模式读的仍是本机 `/sys/bus/iio/devices`），scp 回来交 vision 读屏。跑时把 `HOME=/tmp/p117home` 指到临时目录，隔离应用数据库、不碰用户真实数据。限制：校准这类要人手绕三轴转动设备的功能远程验不了（同姿态重复按 C 不累计点数，永远停在 1/24），写到「待人工」；别把渲染截图里姿态数据存在就算「校准通过」。
 - `systemctl --user restart APPLaunch` 会把启动器拉起的正在跑的应用一起掐掉（用户正开着音乐/钢琴会被打断）：先 `ps --ppid $(pgrep -f M5CardputerZero-APPLaunch | head -1)` 看有没有子进程，有就先等或跟他说一句再重启；改完 .desktop 后的那一次重启合并成一次做。
 - 出厂自带的 ZClaw（`/usr/share/APPLaunch/bin/ZClaw`，底层 ZeroClaw）属 `applaunch` 主包，不是独立 deb：删 `.desktop` 只是藏图标、删不掉本体，purge `applaunch` 会连整个应用菜单一起带走。它需自填 API Key、引擎配置时联网下载，本机从未配置；与天枢功能重叠，想清就单独说，别当普通应用 purge。
 - 删 `cardputer-pinyin` 后系统里别的 App 打不了中文（Colibri 自带 pinyin 词库不受影响）——删前说一句。

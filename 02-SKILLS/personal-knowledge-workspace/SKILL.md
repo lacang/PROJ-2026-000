@@ -502,6 +502,8 @@ curl -s -u u:p -X PROPFIND -H 'Depth: 1' -o /dev/null -w '%{http_code}\n' http:/
 1. **索引是派生数据。** 删了能重建，所以**不进备份、不进 Git**（否则备份体积翻倍、diff 变噪声）。库文件放 `$HERMES_HOME/work/` 或 app 目录下。
 2. **先全文，后向量。** 全文索引零依赖、当场可用（SQLite FTS5，中文要分词）；向量要装模型、要调参、要处理增量更新。先上能用的那层，“一秒能找到原话”靠的其实是全文，不是向量。
 
+索引这一层现在由 Basic Memory（`bm`，MCP）承担：库结构、embedding 模型核对、凭据分块清理、重复 worktree 忽略、同步链路排查，以及「无命中查询固定十几秒」的根因与补丁，见 `references/memory-index-retrieval.md`。
+
 ### 什么进 Vault，什么留仓库
 
 判据一句话：**"这东西会不会跟着代码一起变？"** 会变 → 留仓库、Vault 只放指针；不会变（或变得很慢）→ 进 Vault。

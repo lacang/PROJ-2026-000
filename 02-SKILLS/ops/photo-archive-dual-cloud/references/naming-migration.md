@@ -33,7 +33,8 @@
 ## 5 `unknown-*` 孤儿行并回
 
 - 来历：老匹配按文件名猜错时 `guess_asset_id` 造的 `unknown-<名>:<role>` 行，拿着真实的 rel_path/sha256/双云副本，而真资产行还停在 `discovered`。
-- 定位：从 file_id 剥出原名取 id7+主干（**文件名可能已被统一命名剥掉 id7 后缀，要从 file_id 取原名**），在 files 里按 `id7` 列 + role 同类（live_mov↔.mov；其余行扩展名归一 jpeg/jpe→jpg 后相等）+ 主干相等找唯一真行；候选 ≠1 或目标行已有 rel_path 的跳过，防覆盖。
+- 定位：取 id7+主干时**先看 `files.filename`**（带 `_<id7>` 后缀的 `R0022852_QVE5VnM.JPG` 这种），只有 filename 不带 id7 后缀时才回退到从 `file_id` 剥 `unknown-` 前缀取原名。只从 file_id 取的旧写法会对 `unknown-QVE5VnM:original` 这类行全判 `no_id7` 跳过（82 行一条都不并，云盘欠账 82 永远不动）；判据是 `re.search(r'_([A-Za-z0-9+/]{7})(_HEVC)?\.[A-Za-z0-9]+$', filename)` 命中就用 filename。在 files 里按 `id7` 列 + role 同类（live_mov↔.mov；其余行扩展名归一 jpeg/jpe→jpg 后相等）+ 主干相等找唯一真行；候选 ≠1 或目标行已有 rel_path 的跳过，防覆盖。
 - 并回（每行一个事务）：真行 UPDATE 搬 rel_path/size_bytes/sha256/local_state/时间戳 → 删真行的 pending 云副本 → unknown 行的 cloud_copies 换 file_id 插入 → 删 unknown 行与其副本 → 记 `merge_unknown` event。
 - iCloud 资产表里已无对应资产（候选=0）的行保留原样，数量报给用户，等 iCloud 侧重新出现或用户拍板。
 - 收尾复核：`PRAGMA quick_check` ok、重复 rel_path=0、全部有 rel_path 的行按 basename 反查命中自身（用改造后的 match 函数跑一遍）。
+- **并回要接进看门狗自动跑**：`unknown-*` 行不并回的后果是 `cloud_copies.pending` 永远欠着（用户看到的是「夸克怎么一直欠 82 张」），手动跑一次只管当下，下一批 unmatched 又会攒出来。在 `pv_watch.sh` 统计欠量之前加一段：`select count(*) from files where file_id like 'unknown-%'` > 0 就 `flock -w 30 9` 跑 `live_merge_unknown.py`（正常零输出），并回后欠数当场归零。查「一直欠」类盘问的顺序：先 grouped by cloud,state 看 pending 对应的是不是 `local_state='discovered'`、`rel_path IS NULL` 的行 → 有 `unknown-*` 就并账；并完还欠的才去看 50MB 验证循环或补传脚本停摆。
