@@ -1,6 +1,6 @@
 ---
 name: mail163-web-bulk-ops
-description: Use when bulk-deleting 163 mailbox rows in web UI.
+description: "163 邮箱网页批量删除"
 ---
 
 # 163 邮箱网页批量操作

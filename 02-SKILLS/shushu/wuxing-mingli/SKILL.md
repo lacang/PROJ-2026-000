@@ -1,6 +1,6 @@
 ---
 name: wuxing-mingli
-description: 【年命纳音路线】当用户问八字婚姻、六亲、父母兄弟子息、性情相貌时使用。以男女命例、父母伯叔兄弟子息位、形貌性情为核心，兼看纳音与六亲关系。需先过 wuxing-nayin 定年命纳音，问健康寿夭走 wuxing-jiankang。
+description: "五行精纪·命理"
 ---
 
 # 命例六亲性情

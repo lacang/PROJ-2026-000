@@ -1,6 +1,6 @@
 ---
 name: systematic-debugging
-description: Use when encountering any bug, test failure, or unexpected behavior, before proposing fixes
+description: "系统化调试 bug 与测试失败"
 ---
 
 # Systematic Debugging

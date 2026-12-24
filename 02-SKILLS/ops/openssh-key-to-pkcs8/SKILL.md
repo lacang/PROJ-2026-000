@@ -1,6 +1,6 @@
 ---
 name: openssh-key-to-pkcs8
-description: Use when 第三方 SSH 客户端要 PKCS#8 PEM 私钥、现有密钥是 OpenSSH 格式.
+description: "OpenSSH 密钥转 PKCS#8 PEM"
 ---
 
 # OpenSSH 私钥转 PKCS#8 PEM

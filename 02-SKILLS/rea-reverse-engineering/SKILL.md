@@ -1,6 +1,6 @@
 ---
 name: rea-reverse-engineering
-description: Use when 用 REA 逆向分析 App/游戏/二进制文件，或排查 REA 在本机跑不起来。
+description: "REA 逆向分析 App/二进制"
 ---
 
 # REA（Reverse Engineer Anything）

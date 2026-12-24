@@ -1,6 +1,6 @@
 ---
 name: wuxing-dayun
-description: 【年命纳音路线】当用户问大运吉凶、流年太岁、岁运并临、交运应期时使用。以年柱纳音五行论大运生旺休败、将来进退、三限驱驰，兼看太岁冲宅破宅。需先过 wuxing-nayin 定年命纳音和 wuxing-jiankang 查身鬼旺衰。
+description: "五行精纪·大运"
 ---
 
 # 大运太岁岁运

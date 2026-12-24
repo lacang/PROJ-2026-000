@@ -1,7 +1,7 @@
 ---
 name: ecommerce-price-comparison
 category: ops
-description: "Use when 跨京东/淘宝/拼多多/小象比价、挑商品或加购物车，尤其要准、按送达时效分层。"
+description: "跨平台比价挑商品与加购物车"
 version: 1.0.0
 author: Hermes Agent
 license: MIT

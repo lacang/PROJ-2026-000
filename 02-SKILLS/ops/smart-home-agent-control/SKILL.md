@@ -8,7 +8,7 @@ metadata:
   hermes:
     tags: [mijia, smart-home, agent, mcp]
     related_skills: [smart-home-agent-control]
-description: "Use when 要控制米家或 HomePod 等智能家居设备（开灯、设闹钟）。米家登录态本机扫码搬运。"
+description: "控制米家与 HomePod 智能家居"
 ---
 
 # 智能家居接入 Agent（米家）

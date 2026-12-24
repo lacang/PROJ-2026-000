@@ -1,6 +1,6 @@
 ---
 name: m5-emulator-lvgl-capture
-description: Use when 要在 M5 官方 lv_m5_emulator 跑 LVGL 界面并截图取证（无串口/无真机时）。
+description: "M5 模拟器跑 LVGL 并截图取证"
 version: 1.0
 author: 大骚鱼
 license: 自用

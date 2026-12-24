@@ -1,6 +1,6 @@
 ---
 name: cloud-gpu-rental-ops
-description: Use when 租云 GPU 部署 ComfyUI、下模型、开关机省钱与切无卡模式。
+description: "租云 GPU 跑 ComfyUI 与省钱"
 version: 1.0.0
 author: Hermes Agent
 license: MIT

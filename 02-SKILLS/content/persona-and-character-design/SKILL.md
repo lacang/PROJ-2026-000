@@ -1,7 +1,7 @@
 ---
 name: persona-and-character-design
 category: content
-description: "Use when designing a persona, character, or visual identity."
+description: "人设、角色与视觉身份设计"
 version: 1.0.0
 license: MIT
 author: Hermes Agent

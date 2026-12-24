@@ -1,6 +1,6 @@
 ---
 name: auth-mechanism-purge
-description: "Use when 要把访问码/鉴权机制从所有项目连根删除：全量枚举、跨层拆除、进程环境清理、多轴验空。"
+description: "全项目清除访问码与鉴权机制"
 version: 1.0.0
 license: MIT
 author: Hermes Agent

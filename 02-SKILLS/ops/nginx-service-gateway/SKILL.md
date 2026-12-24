@@ -1,7 +1,7 @@
 ---
 name: nginx-service-gateway
 category: ops
-description: "Use when one entry fronts several self-hosted services."
+description: "单入口反代多个自建服务"
 version: 1.0.0
 license: MIT
 author: Hermes Agent
@@ -394,3 +394,12 @@ wc -c /etc/nginx/.htpasswd              # 空文件/只有换行也是 401
 ```
 
 **不要为了试通就改掉既有账号的密码**——用户浏览器里存着能用的那一份，你一改就把别人（包括他自己）锁在外面。新开的前缀（`/live/`、`/dash/`）一律写独立文件 `/etc/nginx/.live_htpasswd`（`640 root:www-data`），账号自取（如 `live`），密码取**用户已在用的那个门户口令**（从前端 gate 的 `var KEY = "..."` 里读，别自己编一串随机串）——手机上只会要求一次 basic auth，且是他本来就会背的那一句。**复制既有 htpasswd 生成新文件会继承 `600 root:root`，nginx worker（`www-data`）读不到**——表现是不带口令 401、带正确口令却 500；`chown root:www-data` + `chmod 640` 再验，原文件权限别动。交付时补一句真相：前端 gate 只是遮罩，`view-source` 能读到口令，知道 URL 的人都能看。
+
+### 坑：拿现成镜像跑 `--read-only` 的 nginx 面板容器，`docker ps` 永远 unhealthy
+
+两个独立原因叠在一起，页面其实一直是好的：
+
+1. **nginx 启动先试写默认日志路径**：`--read-only` + 镜像以非 root（如 `appuser`）运行，报 `could not open error log file: open() "/var/lib/nginx/logs/error.log" failed (30: Read-only file system)`；只挂 `--tmpfs` 又报 `(13: Permission denied)`（tmpfs 默认 root:root 755）。修法：`--tmpfs /var/lib/nginx/logs:rw,size=1m,mode=1777`（Alpine 是 `/var/lib/nginx/logs`，Debian 系查实际报错路径）。临时补容器时要和 `deploy.sh` 里的 `docker run` 一起改，否则下次部署还原。
+2. **镜像自带的 HEALTHCHECK 探的是它自己的路由**（如 `/api/sidecar-health`），最小 nginx 配置没有这条 location → 端口通、`curl /healthz` 200、首页正常，状态仍 `unhealthy`。覆盖它：`--health-cmd "wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1 || exit 1" --health-interval 30s --health-retries 3`。
+
+判活只认自己 curl 的 `/healthz` 与首页 HTML，不看 `docker ps` 的 healthy/unhealthy。

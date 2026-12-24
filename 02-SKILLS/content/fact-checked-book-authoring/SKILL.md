@@ -1,6 +1,6 @@
 ---
 name: fact-checked-book-authoring
-description: Use when 编写大型中文科普/技术书：事实底稿、证据分级、并行写作、独立审校。
+description: "大型中文科普书：事实底稿与审校"
 version: 1.0.0
 license: MIT
 author: Hermes Agent

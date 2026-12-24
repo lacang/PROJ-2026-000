@@ -1,7 +1,7 @@
 ---
 name: chinese-audio-transcription
 category: content
-description: "Use when 中文长音频/视频要转成可核查的干货台账。"
+description: "中文音视频转可核查干货台账"
 version: 1.0.0
 license: MIT
 author: Hermes Agent

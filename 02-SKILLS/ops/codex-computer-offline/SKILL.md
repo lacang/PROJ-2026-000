@@ -1,6 +1,6 @@
 ---
 name: codex-computer-offline
-description: Use when Codex 远程链路离线/配对或 device auth 卡住. 查代理与桥接并重连.
+description: "Codex 远程链路离线重连"
 version: 1.0.0
 author: 大骚鱼
 license: internal

@@ -1,6 +1,6 @@
 ---
 name: subagent-driven-development
-description: Use when executing implementation plans with independent tasks in the current session
+description: "子代理驱动实现计划"
 ---
 
 # Subagent-Driven Development

@@ -1,7 +1,7 @@
 ---
 name: ximai-live-host-analysis
 category: research
-description: "Use when 分析西麦直播主播绩效/ROI/流速/评级归因. 用双角色口径与三层对照法剔除时段货品干扰。"
+description: "西麦主播绩效 ROI 与归因"
 version: 1.0.0
 license: 自用
 author: 大骚鱼

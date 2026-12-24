@@ -1,7 +1,7 @@
 ---
 name: cardputer-zero-ops
 category: engineering
-description: "Use when 要查、审或装 Cardputer Zero 掌机上的应用。先查本地台账，按验收口径审。"
+description: "Cardputer Zero 应用查审装"
 version: 1.0.0
 license: MIT
 author: Hermes Agent

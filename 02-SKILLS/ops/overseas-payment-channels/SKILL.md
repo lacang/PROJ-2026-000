@@ -1,7 +1,7 @@
 ---
 name: overseas-payment-channels
 category: ops
-description: "Use when 要付海外账单或办外币卡、海外号码。"
+description: "海外账单、外币卡与海外号码"
 version: 1.0.0
 author: Hermes Agent
 license: MIT

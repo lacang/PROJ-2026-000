@@ -1,6 +1,6 @@
 ---
 name: cardputer-firmware-compile
-description: Use when 编译 Cardputer/Bruce/ADV 固件. 套用验证过的配置避坑。
+description: "Cardputer/Bruce/ADV 固件编译"
 version: 1.0
 author: Hermes Agent
 license: internal

@@ -1,6 +1,6 @@
 ---
 name: autodl-migratable-render-env
-description: Use when AutoDL 换卡/换实例要复用出图环境（ComfyUI+模型），避免重新配环境。
+description: "AutoDL 换卡复用 ComfyUI 环境"
 ---
 
 # AutoDL 可迁移出图环境

@@ -1,6 +1,6 @@
 ---
 name: finishing-a-development-branch
-description: Use when implementation is complete, all tests pass, and you need to decide how to integrate the work
+description: "完成并收尾开发分支"
 ---
 
 # Finishing a Development Branch

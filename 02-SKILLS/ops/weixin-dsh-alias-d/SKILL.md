@@ -1,6 +1,6 @@
 ---
 name: d
-description: 把微信里以 /d 开头的问题转给 DSH headless，并回传答案。这是 weixin-dsh-bridge 的短命令。
+description: "微信 /d 转 DSH headless"
 ---
 
 # /d → DSH

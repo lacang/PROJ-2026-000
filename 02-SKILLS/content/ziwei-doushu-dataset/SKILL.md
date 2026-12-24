@@ -1,6 +1,6 @@
 ---
 name: ziwei-doushu-dataset
-description: Use when 紫微 charts must be exact, not guessed.
+description: "紫微排盘数据精确核验"
 ---
 
 # 紫微斗数 v4.0 断语数据集（本地查表）

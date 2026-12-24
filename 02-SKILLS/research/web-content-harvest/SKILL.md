@@ -1,6 +1,6 @@
 ---
 name: web-content-harvest
-description: Use when 用户点名书/课/文章系列要下载成离线文档：先辨析同名近物，再抓成 md/epub。
+description: "书课文章离线抓取为 md/epub"
 version: 1.0.0
 author: Hermes Agent
 license: MIT

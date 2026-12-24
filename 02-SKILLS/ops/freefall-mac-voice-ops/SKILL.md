@@ -1,6 +1,6 @@
 ---
 name: freefall-mac-voice-ops
-description: Use when 调 Mac 上 Freefall 语音自动化软件（说话键、中文、STT 桥）。
+description: "Mac Freefall 语音自动化调试"
 ---
 
 # Freefall（Mac 语音自动化软件）运维

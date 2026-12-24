@@ -1,6 +1,6 @@
 ---
 name: mac-local-verification-code-capture
-description: Use when 要让 Mac 读本机短信/邮箱验证码、开短信转发或配邮箱 IMAP。
+description: "Mac 读短信/邮箱验证码"
 version: 1.0.0
 author: hermes-agent
 license: MIT

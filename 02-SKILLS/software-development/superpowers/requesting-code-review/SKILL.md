@@ -1,6 +1,6 @@
 ---
 name: requesting-code-review
-description: Use when completing tasks, implementing major features, or before merging to verify work meets requirements
+description: "任务/大功能后请求评审"
 ---
 
 # Requesting Code Review

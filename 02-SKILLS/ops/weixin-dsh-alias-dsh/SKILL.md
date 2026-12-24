@@ -1,6 +1,6 @@
 ---
 name: dsh
-description: 把微信里以 /dsh 开头的问题转给 DSH headless，并回传答案。这是 weixin-dsh-bridge 的兼容命令，与 /d 相同。
+description: "微信 /dsh 转 DSH headless"
 ---
 
 # /dsh → DSH

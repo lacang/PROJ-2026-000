@@ -1,6 +1,6 @@
 ---
 name: audit-report-evidence-discipline
-description: "Use when writing audit, diagnosis, or root-cause reports."
+description: "审计诊断报告的取证纪律"
 version: 1.3.0
 license: MIT
 metadata:
@@ -171,3 +171,8 @@ metadata:
 - 只要最小、可验证、可回滚的改动，不要大规模改造
 - 不要为了测试一个东西先额外消耗两次 API 请求
 - 报告集中于单一文件，不要散落成一堆小块文档
+
+## 复盘教训（2026-12-23）
+
+- **要「分析」就给明细三件套**：MD（口径+逐项+异常项）+ CSV（逐条可筛）+ 复算脚本。只给结论摘要会被要求重做。
+- 翻页抓取要去重并核对合计，与已知总额差超 1% 先修再发；拿不到的部分明确标「缺」。

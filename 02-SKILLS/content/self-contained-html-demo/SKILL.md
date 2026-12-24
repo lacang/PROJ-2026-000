@@ -3,7 +3,7 @@ name: self-contained-html-demo
 version: 1.0.0
 license: MIT
 author: Hermes Agent
-description: "Use when 要无密码、双击即开的单文件可视化体验页：内联数据、真浏览器点过再交付。"
+description: "单文件离线可视化体验页"
 metadata:
   hermes:
     tags: [html, 单文件, 体验页, 可视化, 零依赖, 交付]

@@ -1,7 +1,7 @@
 ---
 name: 3d-printable-part-design
 category: engineering
-description: "Use when designing a printable part for a device."
+description: "3D 打印零件设计"
 version: 1.0.0
 license: MIT
 author: Hermes Agent

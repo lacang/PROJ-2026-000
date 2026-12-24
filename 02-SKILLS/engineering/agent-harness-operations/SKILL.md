@@ -1,7 +1,7 @@
 ---
 name: agent-harness-operations
 category: engineering
-description: "Use when installing or sizing a third-party agent harness."
+description: "第三方 agent harness 安装与选型"
 version: 1.0.0
 author: Hermes Agent
 license: MIT
@@ -109,11 +109,15 @@ ps -eo pid,rss,pcpu,args --sort=-rss | grep '[d]sh web' | awk '{printf "%.0f MB,
 
 ## dsh 本机已验证事实（2026-11）
 
-- 二进制在 `<本机凭据文件>-global/bin/dsh`；`which dsh` 报 not found 只说明 PATH 没带它，不等于没装——先 `export PATH=<本机凭据文件>-global/bin:$PATH` 再 `dsh --version`。
-- profile 在 `<本机凭据文件>/profiles/<name>`（当时只有 headless）。`dsh plugin [--profile X] add <pkg>` 是把参数转发给该 profile 目录里的 **pnpm**，不是 npm；npm 12 那套 `--allow-scripts` 在这里不适用，postinstall 被拦要用 pnpm 的 allow-builds。
+- 二进制在 `<本机凭据文件>/bin/dsh`（早期在 `.npm-global`）；`which dsh` 报 not found 只说明 PATH 没带它，不等于没装——先 `export PATH=<本机凭据文件>/bin:$PATH DSH_HOME=<本机凭据文件>` 再 `dsh --version`。DSH_HOME 不带会落到别处另建一套 profile。
+- profile 在 `<本机凭据文件>/profiles/<name>`（headless、web、sdk、sdk-minimal、acp 等；web 是 3080 工作台，headless 是派单/桥接）。两端版本各拿一遍：服务器是 `.dsh_npm` 那个 `dsh --version`，Mac 桌面端是 app 包内 CLI（见 references/dsh-plugin-install.md）。`dsh plugin [--profile X] add <pkg>` 是把参数转发给该 profile 目录里的 **pnpm**，不是 npm；npm 12 那套 `--allow-scripts` 在这里不适用，postinstall 被拦要用 pnpm 的 allow-builds。
 - 社区插件都是 npm 包，用包名不要用 github 链接：`dshmarket`（插件市场）、`dsh-better-sidebar`（文件树/侧边对话）、`dsh-context`（token 与花费）、`billion-context-dsh`（ACP 自动压缩）、`dsh-memsearch`（跨会话记忆）。这些都不是 DeepSeek 官方，报状态时要标发布者与权限。
 - 小红书类分享链接的笔记正文不用登录就能拿：`curl -sL -A '<iPhone UA>' '<链接>'`，正文在 `<meta property="og:description">` 里，比开浏览器稳。
-- 抖音短链（`v.douyin.com/...`）用 web_extract 只拿到 JS 外壳（"视频数据加载中"），拿不到视频内容。改用 web_search 搜「作者名 + 标题里的主题词」，先从搜索结果定位到真正的 GitHub 仓库/项目名，再 web_extract 那个仓库确认。标题只是钩子（如「白嫖某模型」），别指望从视频本身取信息。
+- 抖音单条视频能直接读：分享页 `_ROUTER_DATA` + 评论 API + 下 mp4 抽帧，做法在 `social-content-opportunity-research` 技能的抖音零成本读取参考页里。`web_extract` 拿不到时不要只停在搜标题。
+
+## DSH 社区插件的评估与安装
+
+用户问「这几个插件要不要装 装上吧」时，别只看星数：先两端口 `dsh --version` → `npm view <pkg>@<ver> engines.dsh peerDependencies --json` 对兼容区间（最新版常要求比现装机更高的 DSH，就按区间退一版 `--save-exact` 钉住）→ 保险装到服务器 `headless`+`web` 与 Mac `desktop` 三个 profile → `plugin list` + `--dump-config` + `dsh_bridge.sh` 让它列自己的工具名做端到端验。装完按「用处/代价/风险」说明装哪几个、跳过哪几个（代价看系统提示词增量、包体积、许可附加条款；风险看是否把内容发第三方、是否要额外代理层）。Mac 上 CLI 在 app 包内、`desktop` profile 不能 `--dump-config`、生效要重启 app（先查有没有会话在写）。重启 dsh web 用 `start_dsh.sh`，并先告知中断窗口。命令与坑见 `references/dsh-plugin-install.md`。
 
 ## 已验证的两种配置
 

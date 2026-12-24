@@ -1,6 +1,6 @@
 ---
 name: mac-photos-icloud-import
-description: Use when 要把相机卡照片自动增量导入 Mac 照片并进 iCloud 相册。
+description: "相机照片增量导入 Mac 与 iCloud"
 version: 1.1.0
 author: 大骚鱼
 license: 自用

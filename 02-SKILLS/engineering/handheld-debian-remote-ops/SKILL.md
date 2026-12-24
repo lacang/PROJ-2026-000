@@ -1,6 +1,6 @@
 ---
 name: handheld-debian-remote-ops
-description: Use when 要给跑 Debian 的掌机远程传文件装包. 走Mac跳板、传完校验、长超时后台.
+description: "Debian 掌机远程传文件装包"
 version: 1.0
 license: internal
 author: Hermes Agent

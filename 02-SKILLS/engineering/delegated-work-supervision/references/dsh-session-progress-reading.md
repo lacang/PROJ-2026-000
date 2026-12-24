@@ -1,3 +1,16 @@
+# 只读问「某个项目现在什么情况」：三看再答
+
+用户问「X 这个项目现在什么情况 / 做到哪了」，只要进度不要动手。三层证据齐了再回，**不要停在项目文件的旧快照上**：
+
+1. **盘上产物完整度**（Mac 工作区 `ls -lt` + `find . -newermt`）：看最后一次写入时刻、引用了但还没落盘的文件（文档里写 `docs/test-plan.md`、目录 `tests/ perf/ hermes/` 是空的）、0 字节的校验文件、刚下完没收尾的包（sha256 未填）。这些是「停在哪一步」的直接证据，比日志里的「完成」字样准。
+2. **有没有进程在动**：`ps -eo pid,etime,pcpu,args` 里没有对应进程、目录 mtime 停住 = 活停了（不是报错，是没干完）。说「没报错，停在 X 点」，**不要硬造一个卡点**。
+3. **回真机读一眼当前状态**：文档说「已装好、守护已开」只是声称，必须真机复核。Android TV：`adb -s <ip>:5555 shell 'dumpsys window | grep mCurrentFocus; pm list packages -3; settings get global adb_enabled'`，焦点落在新桌面/屏保、包在列表里才算生效。
+
+- adb 常不在非交互 ssh 的 PATH 里，用绝对路径（如 `~/platform-tools/adb`）或在同一条双引号命令里先 `A=<路径>` 再用 `$A`；zsh 单引号里 `$A` 不展开，会报成 `command not found: devices` 这种怪错。
+- 汇报口径固定三段：**做到哪一步（带真数字/真状态）→ 卡在哪（没有就说没有）→ 下一步（含只有用户本人能做的，如扫码授权）**。短句、不贴命令、不写文件路径清单。
+- 顺手查 `/opt/data/kanban.db`、`/opt/data` 下工作区没有该项目时，先说清「项目不在本机，在 Mac 的 `default-workspace/<项目>/`，台账里没有任务卡」，别把「本地查不到」说成「没这个项目」。
+- **`/opt/data/logs/tool-audit.jsonl` 的 `post_tool_call` 行只有工具入参与元数据、没有结果**；想知道上一步实际跑出什么，读 `/opt/data/state.db` 的 `messages` 表（容器无 `sqlite3` CLI，用 `execute_code` 里 python `sqlite3` 模块只读打开）或直接读产物文件，不要拿调用次数当进展证据。
+
 # 读 DSH 桌面会话日志判断它在不在干活
 
 ## 何时用
@@ -36,6 +49,15 @@ for ln in lines[-80:]:
 - 容器里没有 `zstd` 命令行、也没装 `zstandard` 模块时，Hermes 自己的 Python 3.14 带标准库：`from compression import zstd; data = zstd.decompress(open(p,'rb').read()).decode('utf-8','replace')`。第一行是文件头，之后每行一个事件。
 - 正文在 `type == 'user/message'` 的事件里，文本是 `data['content']` 里各块的 `text` 拼起来。**按顺序把前几条都打头 200 字看一眼再定哪条是立项书**——第一条 `user/message` 可能是会话包装或系统注入，真正的立项书常是第二条（本项目里是 6544 字那份《立项书 V1.0》，含「阶段一：个人史料基础设施」「首期验收标准」）。
 - 解出来先落 `/opt/data/cache/scratch/orig_first_msg.txt`，再按章节号（第十二/十三/2.6 这类）逐段和交接包对照，偏离写进裁定文档要带章节号。
+
+## 跨端：项目不在本机时，去它那台机器的工作区读
+
+用户问「DSH 现在在跑什么」（或跟一问「各端正在跑什么」）而本机没活时，不要凭容器里的 `ps`/会话目录就报「没在跑」。
+
+- **Mac 桌面端**：`ssh mac`，看 `~/Documents/deepseek-harness/default-workspace/` 下 mtime 最新的项目目录。认项目用 `README.md`，看方案用 `docs/*.md`，看它真跑出了什么用 `state/<名称>/`（典型产物：`verify.txt`、`*.ocr.txt`、截图 png）与 `logs/` 末行（动作结果、进程在不在）。
+- 桌面 DSH 的会话在 `~/.dsh/sessions/--Users-xuanbo--/`，与容器里的 `<本机凭据文件>/sessions/` 是两套目录，别读错；Mac 上 `~/.dsh/logs` 可能不存在，别拿它当证据。
+- 回话四句：**项目名 → 已建成什么（带一个真数字）→ 最后一步动作 → 卡没卡**。不报进程名、不贴命令。
+- 用户语音里说出的项目代号可能是转写怪词（如「电视调适」），照音映射到现场的硬件/项目名，不照字面查也不反问。
 
 ## 判断「在跑 / 停了」的多路证据，缺一不可
 

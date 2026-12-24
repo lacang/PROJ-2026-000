@@ -1,6 +1,6 @@
 ---
 name: firmware-resource-packaging
-description: "Use when 要为一套或多套固件准备配套资源包、清单与来源追溯。"
+description: "固件配套资源包与来源追溯"
 version: 1.0.0
 license: MIT
 author: Hermes Agent

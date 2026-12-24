@@ -1,6 +1,6 @@
 ---
 name: third-party-skill-pack-install
-description: "Use when 评估并安装第三方 SKILL.md 技能包或处理流派冲突。"
+description: "第三方技能包安装与流派冲突"
 version: 1.0.0
 license: MIT
 author: Hermes Agent

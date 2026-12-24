@@ -1,7 +1,7 @@
 ---
 name: personal-knowledge-workspace
 category: workspace
-description: "Use when building or maintaining the Markdown workspace."
+description: "Markdown 知识工作区维护"
 version: 1.4.0
 license: MIT
 author: Hermes Agent

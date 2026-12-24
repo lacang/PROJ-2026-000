@@ -1,7 +1,7 @@
 ---
 name: server-traffic-attribution
 category: ops
-description: "Use when 只读核查服务器公网流量来源与监控统计误差。"
+description: "只读核查服务器流量来源"
 version: 1.0.0
 license: MIT
 author: Hermes Agent

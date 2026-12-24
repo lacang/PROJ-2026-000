@@ -1,6 +1,6 @@
 ---
 name: dsh-mobile-app-connect
-description: Use when 要让 DSH 手机端连服务器大肥鱼，或做服务器端 DSH Web 工作台页。
+description: "DSH 手机端连服务器与 Web 工作台"
 version: 1.0.0
 author: hermes-agent
 license: MIT
@@ -120,7 +120,7 @@ curl -s http://127.0.0.1:9223/json | python3 -c 'import json,sys;print(json.load
 - **nginx 别加 `auth_basic`**：App 不发 Basic Auth 头，加了 App 直接连不上。只靠 App 口令 + 隐蔽路径。
 - 认证头是 `x-mobile-token`，不是 `Authorization`/`x-auth-token`（用错得 401）。
 - 宿主机**两个 nginx master 共用 80（SO_REUSEPORT）**，`nginx -s reload` 可能打到错实例；用 `kill -HUP <监听80的master>`（当时 136807，见 `/run/nginx.pid`），再用 `nginx -T | grep <路径>` 确认配置进去了。判断生效只信端到端从公网 IP curl，别信单次返回。
-- **bootstrap 的 `server.urls` 必须广播公网地址**，否则 App 首连后改用内网候选 `172.17.0.2:3082`/`127.0.0.1:3080` 重连，手机连不上→报"不是 DSH 电脑端/要同 WiFi"。插件无此配置项：改 `node_modules/@dsh-mobile/mobile-remote/lib/routes/app-state.js`，在 urls 计算后加 `const _urls = process.env.DSHM_PUBLIC_URL ? [process.env.DSHM_PUBLIC_URL] : urls;`，并把 `server:{...,urls,...}` 改用 `_urls`；启动脚本设 `export DSHM_PUBLIC_URL="http://<服务器IP>/UkkchWUvsBMb"`。改前备份 `.bak-prepublic`，`node --check` 验语法。**插件升级会覆盖此改动，需重打**。`export DSHM_PUBLIC_URL` 必须写在**真正拉起进程**的 `/opt/data/cache/start_dsh.sh`（看门狗调用的）里；写在 `feiyu_web_start.sh` 里不算数（它不被调用）。源码补丁在、但环境变量没设时 bootstrap 照样广播内网地址——务必重启后从公网 curl bootstrap 确认 `server.urls` 是公网地址，别只看源码里有没有补丁。
+- **bootstrap 的 `server.urls` 必须广播公网地址**，否则 App 首连后改用内网候选 `172.17.0.2:3082`/`127.0.0.1:3080` 重连，手机连不上→报"不是 DSH 电脑端/要同 WiFi"，App 截图里「电脑地址」会显示成 `http://172.17.0.2:3082` + 「离线·自动重连」。插件无此配置项：实际安装路径是 `<本机凭据文件>/profiles/web/node_modules/@dsh-mobile/mobile-remote/lib/routes/app-state.js`（不是 `.dsh_npm/node_modules`）；在 urls 计算后加 `const _urls = process.env.DSHM_PUBLIC_URL ? [process.env.DSHM_PUBLIC_URL] : urls;`，并把 `server:{...,urls,...}` 改用 `_urls`；启动脚本设 `export DSHM_PUBLIC_URL="http://<服务器IP>/UkkchWUvsBMb"`。改前备份 `.bak-<时间戳>`，`node --check` 验语法。**插件升级会覆盖此改动，需重打**——判据：在插件目录 grep `DSHM_PUBLIC_URL` 无命中就是被覆盖了，重打后重启再验证；同时查进程环境含 `DSHM_PUBLIC_URL`。`export DSHM_PUBLIC_URL` 必须写在**真正拉起进程**的 `/opt/data/cache/start_dsh.sh`（看门狗调用的）里；写在 `feiyu_web_start.sh` 里不算数（它不被调用）。源码补丁在、但环境变量没设时 bootstrap 照样广播内网地址——务必重启后从公网带 `x-mobile-token` 打 `/api/bootstrap` 确认 `server.urls` 是公网那条（直连 3082 的 bootstrap 也应同值），别只看源码里有没有补丁。
 - **诊断连不上的杀手锏：看 App 真实请求日志**，按手机公网 IP 过滤，`Dart/3.x (dart:io)` 就是官方 App 的请求。**别把日志路径写死成 `/var/log/nginx/access.log`**——server 块的 `access_log` 常指到别的名字（这台机是 `/var/log/nginx/sleep-radio.access.log`），默认那个可能是 0 字节；先 `grep -rn access_log /etc/nginx/conf.d/deploy.conf` 确定实际文件，含轮转日志一起查。靠它既能发现 App 请求 `/m/api/events` 拿到 HTML fallback（缺 `/m/api/` location），也能发现 `POST /m/api/sessions` 连续 400（功能废，见下节）。别猜 App 内部逻辑，日志是权威。
 - 无隐蔽路径的 `/m/api/...` 曾经返回 200 是 SPA 首页 fallback（HTML），不是接口暴露；现在 `^~ /m/api/` 已接管，返回真接口 JSON，无口令仍 401。
 - **判断桥通没通看错误码**：公网 bootstrap 返 **401（auth-required）就是链路通了**（只是 token 没带对），返 **502 / bridge-unavailable 才是真断**。别把 401 当故障继续反复重启。
@@ -128,6 +128,8 @@ curl -s http://127.0.0.1:9223/json | python3 -c 'import json,sys;print(json.load
 - **诊断"连不上"别看 `dsh-help-me-to-ask.log` 的 DeepSeek `QUOTA`/`402`/`Insufficient Balance`**：那是 help-me-to-ask 插件的旧 fallback 日志，不是 DSH 主模型链路。主链路是火山 Ark（`cordis.patch.yml` 的 `provider: ark`，web 进程注入 `ARK_API_KEY`）；判据是火山 API 实测与那份配置。拿旧 fallback 日志下"DSH 断网/欠费"结论会被用户当场纠正。
 
 ## App 卡在"连接中…"但服务端全绿
+
+用户说「服务器 DSH 断线」先加载本技能按层查，别抓 `dsh-help-me-to-ask.log` 的 402 当结论。手机 App 截图显示「离线·自动重连 / 卡在正在找这台电脑」且「电脑地址」是 `172.17.0.2:3082` 或 `127.0.0.1:3080` → 九成是 bootstrap 广播内网地址（`server.urls` 检查见上），不是服务挂了；不先发截图就先查 bootstrap 的 `server.urls`。
 
 截图显示 IP + "连接中…"不等于服务端断了。按层确认：公网 `/`、`/m` 200 → 3080/3082 在听 → `/m/api/bootstrap` 无 token 返 401（=链路通、门禁在，不是故障）→ nginx 确有 `/m/api/` location 反代到 3082 → 容器内直连 3082 答 `auth-required`。全绿就别重启 web、别改 nginx：问题在 App 本地（缓存的口令、长连接状态显示卡住、旧 token）。
 
@@ -138,6 +140,8 @@ curl -s http://127.0.0.1:9223/json | python3 -c 'import json,sys;print(json.load
 - **「测试通过」≠能用，连不上分两类**：App 面板「测试通过」、上次错误「无」、diagnostics `mobileOnline=1`、bootstrap 200，只证明链路通；若 `POST /m/api/sessions` 返 400 `gateway/service-unavailable: session/modelCatalog: active Service "sessionController" is unavailable`，是功能废。此时查 `/UkkchWUvsBMb/api/diagnostics`：`services.workspaceRegistry`、`checks.workspaces`、`checks.hostCapabilities['workspaceRegistry.stateWrite']` 任一为 false/missing，notes 里出现 `workspaceRegistry.stateWrite=missing`，即 workspaceRegistry 没激活、sessionController pending 的连锁。别反复重启网络层，问题在宿主能力。
 - **workspaceRegistry 被 root 属主 session 目录卡死**：sessions 根 `<本机凭据文件>/sessions/--opt-data--/` 正常全是 hermes:hermes；若混入 root:root 的 `session-*` 子目录（某处以 root 跑 dsh 留下），web 以 hermes 跑，扫到即 `EACCES scandir`，workspaceRegistry 起不来 → 建会话全 400。修法：先记录原属主备用，再从**宿主机路径**（容器内 `/opt/data` 是宿主机 `/opt/hermes-agent/data` 的 bind mount，容器内 hermes 用户改不动 root 目录）对那几个目录 `chown -R hermes:hermes`，重启 web，验证 diagnostics 三项变 True/True/ok 且 POST sessions 拿到 sessionId。只改属主、数据不动、可逆。
 - **重启 web 别用 `pkill -f 'dsh web --port 3080'`**：命令行里含同样字符串，pkill 会匹配到执行它的 bash 自己，把当前 shell SIGTERM，后续命令（含拉起）全部中断，web 没起来公网直接 502。用 `pkill -f '^node <本机凭据文件>/bin/dsh web --port 3080'`，或先 `pgrep` 取 PID 再 `kill`；杀完确认进程没了，立刻用改好的启动脚本拉起并轮询 bootstrap 到 200。
+- **kill 完要等端口真释放再跑 `start_dsh.sh`**：旧进程退出和端口释放有延迟，`kill` 后 3 秒拉起会撞 `EADDRINUSE 172.17.0.2:3080`，日志报 `dsh: startup failed: 2 required plugins did not activate … webserver listen EADDRINUSE`（看着像插件配置病，其实是端口被旧进程占着）。判据：`dsh-web.log` 里的 `Failed plugins: webserver … EADDRINUSE` + `/proc/net/tcp` 里该端口还在 LISTEN。做法：kill 后轮询端口直到 `172.17.0.2:3080` 不在 LISTEN 再跑 `start_dsh.sh`；踩了坑就等几秒重跑一次即可（新进程已退不会打架）。
+- **看门狗 `PROC_PATTERN` 要写全实际命令行参数**：`scripts/dsh_web_guard.sh` 里 `PROC_PATTERN='dsh web --port 3080'` 匹配不上实际命令行 `dsh web --host 172.17.0.2 --port 3080`，`pgrep` 返回空，但 health 码 401 会让它判 healthy 并继续写 `pid=none`（看门狗失明，真挂了也不认）。改成 `PROC_PATTERN='dsh web --host 172.17.0.2 --port 3080'`，跑一次 `sh dsh_web_guard.sh` 确认 state 文件里 pid 是数字。
 
 ### 另一个成因：`cordis.patch.yml` 的 `!!js` 表达式求值抛错，整条插件链 pending
 
@@ -200,6 +204,13 @@ curl -s http://127.0.0.1:9223/json | python3 -c 'import json,sys;print(json.load
 - 想屏幕少堆行 → 改 DSH 自己的指令文件（**不是** `/opt/data/AGENTS.md`，那是 Hermes 的，DSH 明确不读）。真正生效的只有两处：用户级全局 `$DSH_HOME/AGENTS.md` = `<本机凭据文件>/AGENTS.md`（对所有 DSH 会话生效，包括手机端起的所有 session），以及项目级 `AGENTS.dsh.md` / `CLAUDE.dsh.md`（路径来自 `cordis.patch.yml` 的 `agent-instructions.instructionFileCandidates`）。在全局文件里加一节「手机屏幕只给人话」：只写结论和下一步、不列步骤不贴命令、多步并成一条命令、超 1 分钟的活先回一句再丢后台、详细结果写文件只给路径。新会话才吃到改动，旧会话不追溯。改完验证：解压一条改后新建的 `session.v*.jsonl.zstd`，grep 新加的标题短语能命中，才算真加载（此前那条会话里搜「工程执行体规范」就是判据）。
 - 想彻底只见人话 → 另做简洁手机页（`/ds/` 工作台那条路，只放进度与人话结果）。
 - **别把 DSH 会话跑的活说成 DSH 自己的规矩**：截图里那种「XX 体验审计」会话是 DSH 在服务器上执行的一条普通会话，审计对象是另一个项目；改 `<本机凭据文件>/AGENTS.md` 改的是 DSH 自己。回话时点明对象（「服务器 DSH 的全局规矩」）别混成被审计的产品名，也别把产品名说岔（名字以审计报告标题为准，先读文件再开口）。
+
+## 清理 DSH 测试会话（一句话 / 回复收到 / pong 这类）
+用户说「把 DSH 里乱七八糟的测试删干净」时：
+- 标题表 `<本机凭据文件>/mobile-remote/session-titles.json` 结构是 `{version:1, entries:{<id>:{title,revision,at}}}`（不是 id 平铺）；会话目录在 `<本机凭据文件>/sessions/<cwd 编码目录>/<id>/`，`--opt-data--`、`--root--`、`--opt-data-nexus--` 等多个 cwd 目录都要扫。
+- 先按标题正则选测试类（一句话 / 你是谁 / 回复收到 / pong / 连通性验证 / 文件写入验证 / 界面确认测试），再排除真工作（C152、部署与验证、修复与验证、批2、脚本包），把清单先给人看一眼。
+- 别直接 rm：`mv` 到 `/opt/data/cache/dsh-sessions-trash-<时间戳>/<cwd>/<id>` 并写 deleted-list.txt；再从 `entries` 删键，同步从 `session-message-time.json`、`session-activity.json` 删 key，回写 JSON。DSH 在跑不影响，重启后重扫。
+- 用 execute_code 跑 Python：在 `bash -lc '... python3 - <<EOF'` 里嵌带引号的 f-string 容易转义炸出 SyntaxError。
 
 ## 两个 DSH 实例互通（跨机派活/台账）
 远程配对只是把手机接进来了；要让服务器 DSH 与本机 DSH 互相派活、回收结果，走另一套（任务台账 + bridge，含两端 `dsh headless` 无头执行路径），见 `dsh-cross-host-bridge`。

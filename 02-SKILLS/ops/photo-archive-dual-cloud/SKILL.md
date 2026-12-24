@@ -1,7 +1,7 @@
 ---
 name: photo-archive-dual-cloud
 category: ops
-description: "Use when 要把 iCloud 照片库双云归档、查进度/掉速或建 SQLite 台账。"
+description: "iCloud 照片双云归档与台账"
 version: 1.0.0
 author: 大骚鱼
 license: 自用

@@ -1,6 +1,6 @@
 ---
 name: agent-runtime-observability
-description: "Use when building a status dashboard for a running agent."
+description: "agent 运行状态看板"
 version: 1.0.0
 author: Hermes Agent
 license: MIT

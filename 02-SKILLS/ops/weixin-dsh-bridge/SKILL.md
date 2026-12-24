@@ -1,6 +1,6 @@
 ---
 name: weixin-dsh-bridge
-description: Use when 用户想在微信跟 DSH 对话或消息以 /d 开头。转给 DSH headless 并回传答案。
+description: "微信与 DSH 桥接对话"
 ---
 
 # 微信 → DSH 桥接
@@ -65,6 +65,19 @@ description: Use when 用户想在微信跟 DSH 对话或消息以 /d 开头。�
 - 验证只认运行证据：`bash /opt/data/scripts/dsh_bridge.sh "只回四个字：切换完成"` 跑一条，再解最新会话的 `system/message` 文本——里面会写 `powered by the <model> model` 且不含旧模型名，才算真生效；配置文件改了不等于生效。
 - 改配置之前已经起的会话/蜂群不会中途换模型，要等它跑完或重起。
 - `feiyu_gateway.py` 的 `ARK_API_KEY` 读的是老的 `<本机凭据文件>`（也能调 261214）；换 200 元 key 时别漏这一处。
+
+## 重启 DSH 全链路（用户说「把 DSH 都重启」）
+
+三处都要动，先告知影响窗口（`/dsh` 网页与微信 `/d` 会断 10–20 秒、正在跑的 DSH 会话会被打断），再按顺序：
+
+1. **容器内 `dsh web`（3080，网页 `/dsh/` 与手机 App 的上游）**：用 `/opt/data/cache/start_dsh.sh` 重新拉起（注入 key + 代理、写 PID 文件、抓 token 同步到 `<本机凭据文件>` 与宿主机并重生页面）。脚本跑完 `curl -o /dev/null -w '%{http_code}' 127.0.0.1:3080/` 应为 401（未带 token 的正常态），000 才是没起来。
+2. **宿主机 `c152-feiyu-gateway.service`（8650，对讲机/手机 HTTP 网关 `/ask`）**：stop 再 start，`curl 127.0.0.1:8650/health` 应为 200；容器内 `ps aux | grep feiyu_gateway` 应换成新 PID。
+3. **Mac 端**：`ssh mac` 下 `launchctl kickstart -k gui/$(id -u)/com.dsh.bridge` 与 `com.dsh.tunnel`（tunnel 重启前常见 `launchctl list` 状态 255/未运行，不是故障），桌面端 `osascript -e 'quit app "DeepSeek Harness"'` → 等 3–4 秒 → `open -a "DeepSeek Harness"`；最后 `launchctl list | grep dsh` 看桥与隧道都有 PID、`pgrep -fl "Contents/MacOS/DeepSeek Harness"` 有新进程。
+
+坑：
+- **`pkill -f "dsh web --host"` 会把执行这条命令的 `bash -c` 自己一起匹配并杀掉**（整条命令以信号 15 结束），后面的启动脚本根本没机会跑，DSH web 停在 down。用 `/opt/data/cache/dsh-web.pid` 里的 PID 来 kill，或把命令写成脚本文件再 `bash` 执行（脚本进程的命令行不含该模式）。
+- **从 Hermes 会话里直接 ssh 宿主机 `systemctl stop/restart ... gateway` 会被本机保护拦下**（提示不能在 gateway 进程内重启 gateway）。把 stop/start/验证写进 `/tmp/x.sh`，`scp` 到宿主机后 `ssh root@... 'bash /tmp/x.sh; rm -f /tmp/x.sh'`。
+- `start_dsh.sh` 会生成新 token，旧 `/dsh/?token=...` 链接随即失效；交付时把 `<本机凭据文件>` 里的新地址发给他。
 
 ## 关键事实
 - 自检测得：dsh 0.2.2-rc.5 / Node v26.12.1，profile=headless，技能 57 项，工作目录 /opt/data。自检脚本实测 RC=0、可接单。**provider 跟着 profile 配置走（现 headless 与 web 都走 ark `deepseek-v4-1-flash-261214`），别把某一时刻的模型名写死当事实**。

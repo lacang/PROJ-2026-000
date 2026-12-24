@@ -1,7 +1,7 @@
 ---
 name: hardware-buying-research
 category: ops
-description: "Use when checking hardware stock, price, or worth."
+description: "硬件库存、价格与购买价值调研"
 version: 1.0.0
 author: Hermes Agent
 license: MIT

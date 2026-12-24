@@ -1,6 +1,6 @@
 ---
 name: dsh-cross-host-bridge
-description: Use when 要连通两台机器上的 DSH 实例互相派活回收，或设计多智能体协作台账。
+description: "跨机 DSH 互派活与协作台账"
 version: 1.0.0
 author: hermes-agent
 license: MIT
@@ -70,6 +70,11 @@ metadata:
 - 播报用 Hermes cron 的 `no_agent` 脚本模式，每 2 分钟跑 `/opt/data/scripts/ledger_notify.py`，stdout 原样发微信，空输出不发。已发过的 id 另存 `/opt/data/state/dsh_ledger_seen.txt` 只追加，**不要改写台账来标已读**，否则会跟服务器线程的 append 撞掉行。
 - `cronjob_manage` 的 `script` 只收相对 `/opt/data/scripts/` 的文件名，传绝对路径会报错。
 - 改两端桥脚本后必须重启：服务器先按 `/proc/*/cmdline` 找 pid 杀（容器无 `ss`，`pgrep -f` 会匹配到自己那条 shell 把自己杀掉），再 background 拉起；Mac 用 `bash ~/.dsh/bridge/restart_bridge.sh`。
+
+## 看 Mac 端 DSH 正在干什么（桌面 App 会话）
+- 桌面 App 的会话按 workspace 分目录：`~/.dsh/sessions/--Users-xuanbo-Documents-deepseek-harness-default-workspace--/session-*/session.v4.jsonl.zstd`（不是 `--Users-xuanbo--`）；`find ~/.dsh/sessions -name '*.zstd' -newermt "..."` 找最新一份，mtime 在涨就是在跑。
+- 解压：`ssh mac cat <file> > /tmp/x.zst`，容器里用带 `zstandard` 的 python（`/opt/data/apps/dycap/.venv/bin/python`，缺就 pip install zstandard）流式读；每行一条 JSON，看 `type` 是 `tool/call`、`tool/result`、`job/registered`、`job/settled`，最后几条就是它刚在干嘛、卡在哪个命令上。
+- 它 curl 下载返 `http=000` / 超时就说明外网不通，别等它重试；Mac 侧代理见 `mac-remote-app-provisioning`。
 
 ## 验证口径
 - 服务器侧：`curl -s --noproxy '*' http://127.0.0.1/dshbridge/health` → `{"ok": true, "who": "server"}`。带 token POST `/task` 一条「只回复两个字：收到」应回 `output: "收到"`；无 token 应 401。

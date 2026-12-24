@@ -1,7 +1,7 @@
 ---
 name: server-disaster-recovery
 category: ops
-description: "Use when asked where things live or how to rebuild."
+description: "服务器路径地图与重建"
 version: 1.0.0
 license: MIT
 author: Hermes Agent

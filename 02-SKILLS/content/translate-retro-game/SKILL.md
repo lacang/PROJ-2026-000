@@ -1,6 +1,6 @@
 ---
 name: translate-retro-game
-description: 复古游戏（SNES/GBA/NDS/PS1/PSP）汉化流程与实测工具。涵盖工具配置、ROM 勘测、文本提取回插、字库与可变宽字体、图形化文字、并行批量翻译、无头模拟器验收、BPS/xdelta 补丁发布。Use when 要汉化/翻译复古游戏 ROM、开新游戏项目、翻译文本批次、修溢出乱码未译文本、模拟器里自测、打包汉化补丁，即使用户没点名本技能。
+description: "复古游戏汉化流程与工具"
 ---
 
 # Translate a retro game

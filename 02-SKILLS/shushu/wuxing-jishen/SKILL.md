@@ -1,6 +1,6 @@
 ---
 name: wuxing-jishen
-description: 【年命纳音路线】当用户问八字贵不贵、有没有官运、禄马贵人、天乙贵人时使用。以吉神（天乙/禄/马/官印食财/三奇/华盖）汇聚论贵贱层次，兼看贵格成破。需先过 wuxing-nayin 定年命纳音，问凶神走 wuxing-xiongshen。
+description: "五行精纪·吉神"
 ---
 
 # 吉神贵格

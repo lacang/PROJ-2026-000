@@ -1,6 +1,6 @@
 ---
 name: isolated-parallel-deployment
-description: Use when 要在不动旧版的前提下隔离部署新版并回传可审计验收结果。
+description: "不动旧版隔离部署新版并验收"
 version: 1.0.0
 author: 大骚鱼
 license: 自用

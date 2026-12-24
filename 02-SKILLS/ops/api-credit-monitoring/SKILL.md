@@ -1,6 +1,6 @@
 ---
 name: api-credit-monitoring
-description: Use when 查各家 API 账户余额、额度与充值时机，或给用量额度搭「快见底」定时告警。
+description: "API 余额额度查询与告警"
 version: 1.0.0
 author: Hermes Agent
 license: MIT
@@ -56,9 +56,9 @@ TikHub 的路径前缀是 `/api/v1/tikhub/user/`。`/api/v1/user/info`、`/user/
 
 已验证：火山引擎登录后 `https://console.volcengine.com/finance/overview` 的正文前 900 字里就有「可用余额 ¥x」「月度消费 ¥x」「可开票金额 ¥x」，不用点进账单页。下方的资源包列表全是 `¥ 0.00`，别误读成余额。
 
-**预付费「AI 节省计划」（递减型套餐包）的余量在另一个页面**：`https://console.volcengine.com/finance/instance/subscription`（费用中心→订阅→我的订阅），正文里有「AI节省计划-递减型-N元-1个月 … ￥余量 / ￥总量」和实例ID。它跟「可用余额」是两笔钱，别混。overview 的「消费汇总」区也能看到节省计划的扣费额。巡检这类套餐用 `scripts/volc_savings_plan_watch.py`（自带 CDP 隧道自愈 + 低余量 watchdog），按量填空即可。
+**预付费「AI 节省计划」（递减型套餐包）的余量在另一个页面**：`https://console.volcengine.com/finance/instance/subscription`（费用中心→订阅→我的订阅），正文里有「AI节省计划-递减型-N元-1个月 … ￥余量 / ￥总量」和实例ID；这份页面有时会重定向到 `/finance/instance-manage` 读不到，稳的入口是 `https://console.volcengine.com/finance/saving-plan` 的「总览」表：每行一个实例，列有配置名称（含 500元/300元档）、状态（生效中/已用完）、承诺消费金额、**当期剩余金额**——多份套餐共存（旧套餐没花完、新套餐刚买）时按实例逐行读，别只看总数，也别把新买的满额当成已开始消费。它跟「可用余额」是两笔钱，别混。overview 的「消费汇总」区也能看到节省计划的扣费额。巡检这类套餐用 `scripts/volc_savings_plan_watch.py`（自带 CDP 隧道自愈 + 低余量 watchdog），按量填空即可。登录态掉了别急着叫用户扫码：火山支持账号密码登录（凭据在 `.credentials.md` 的火山段，控件 `#Identity_input`/`#Password_input`）。要查「档位换没换、这两天每天花了多少、花在哪」，看完整模式 `/finance/saving-plan` 的抵扣明细并按实例ID筛，再用余额链差分算日耗：步骤与列索引见 `references/volcengine-savings-plan-audit.md`。
 
-腾讯云登录后（实测端点）：`https://console.cloud.tencent.com/expense/overview` 正文里有「可用余额 ¥x元」；`https://console.cloud.tencent.com/expense/bill/detail`（费用中心→账单查看→明细账单）正文里有「总费用 X元 = 现金支付 + 分成金 + 赠送金 + 代金券支付」和「最近没有产生费用 / 近6个月消费走势」，用来判断本月有没有出账扣款。`expense/transaction`（收支明细）是废 URL，显示「当前页面无法访问」，别用。腾讯云是会话型登录，重启浏览器后常被踢回登录页要用户重扫；重扫后用 `cdp.pages()` 找 `console.cloud.tencent.com` 且 URL 不含 `login` 的标签再读，别读那个残留的 `cloud.tencent.com/login?s_url=...` 标签。
+腾讯云登录后（实测端点）：`https://console.cloud.tencent.com/expense/overview` 正文里有「可用余额 ¥x元」；`https://console.cloud.tencent.com/expense/bill/detail`（费用中心→账单查看→明细账单）正文里有「总费用 X元 = 现金支付 + 分成金 + 赠送金 + 代金券支付」和「最近没有产生费用 / 近6个月消费走势」，用来判断本月有没有出账扣款。`expense/transaction`（收支明细）是废 URL，显示「当前页面无法访问」，别用。腾讯云是会话型登录，重启浏览器后常被踢回登录页要用户重扫；重扫后用 `cdp.pages()` 找 `console.cloud.tencent.com` 且 URL 不含 `login` 的标签再读，别读那个残留的 `cloud.tencent.com/login?s_url=...` 标签。**要腾讯云全部产品（服务器/硬盘/带宽/对象存储/TokenHub）的逐笔账单与现金支出，别靠翻页面**：费用中心 capi 接口直调（cookie + csrfCode），两个 Action、field 结构与坑见 `references/tencent-cloud-billing.md`。
 
 **CDP 建不起来时的离线兜底：离线 cookie 文件。** 若目标 Mac 没有带调试端口的 Chromium（例如只装了 Safari）、CDP 通道根本起不来，可试 `<本机凭据文件>.txt`（Netscape 格式）：`curl -s --max-time 20 -A "<桌面浏览器UA>" -b <本机凭据文件>.txt <console-url>`；覆盖域名、重新导出步骤见 `/opt/data/scripts/WEB_LOGIN_STATE.md`。**用前先看 mtime**：cookie 会过期，过期时 curl 拿到的是 `Redirecting to /signin/login` 或 `Found. Redirecting to .../login`，此时报「需重新登录」、不要继续从正文里找余额。这条只在 cookie 新鲜时有效，是兜底不是常规路线。
 
@@ -82,11 +82,11 @@ TikHub 的路径前缀是 `/api/v1/tikhub/user/`。`/api/v1/user/info`、`/user/
 
 **签到状态不能用按钮文案判断。** 实测签到成功后按钮会变成「已签到」，但也可能仍是「签到」、点下去才弹「今天已经签到过了」；两种表现都出现过。正确判据是页面上的 **`上次签到时间：YYYY-MM-DD` 是否等于今天**；拿按钮文字或 `disabled` 属性判断不可靠。
 
-**「请完成以下验证后再签到」是弹窗模板的静态文案，不代表真的有人机验证。** 只要点击后弹出「今天已经签到过了」，就是签成了，不要去折腾滑块/图形验证。点击后页面不会自动刷新，需 `Page.reload` 再读，否则读到的还是上一次签到日期。
+**签到现在带真 Cloudflare Turnstile。** 点「签到」后会弹 `#captcha-dialog`「安全验证」，`#checkin-turnstile` 里要等 `input[name=cf-turnstile-response]` 出 token（20–30 秒）才能点 `#captcha-submit`。组件空白、报「Turnstile 15 轮没出 token」时先查 Mac 系统代理是否把 `challenges.cloudflare.com` 档了（判据与旁路修复见 `remote-browser-cdp-ops` 的「人机验证加载不出来」节）；弹窗里「切换到 hCaptcha」是人工图题备胎，不要走。鼠标点确认有时弹窗不关，脚本已加 JS 直点兑底。
 
 **签到要领流量（512MB）必须先切选项。** 签到卡里有两个 radio：`input[name="checkin_type"][value="traffic"]`（领取流量）和 `value="time"`（领取时长），**默认勾的是 time**，直接点「签到」会领到 4 小时时长，每天一次改不回来。要先点 traffic 的 **label**（约 106×36，比 13×13 的 input 好命中）再点按钮。元素坐标随滚动变化，点前用 `e.scrollIntoView({block:'center'})` 滚到视口中央再读 `getBoundingClientRect()` 中心。结果弹窗是「签到获得了 X」+「好」按钮，关掉再复读确认。现成脚本 `scripts/neworld_checkin.py`。
 
-这类签到是**纯点击、无风控**，与抖音/小红书的每日任务不是一回事——可以代点，也可以定时跑。真要定时且站点会看行为指纹，时刻和点击轨迹都要每天漂移：随机窗口选时刻、鼠标走弧线多步移动、点击位置随机偏移。拟人化点击轨迹与随机时刻调度的完整做法见 remote-browser-cdp-ops 技能的 humanized-cdp-ops 参考页。
+这类签到已经接入 Cloudflare Turnstile（不是纯点击），定时任务依赖验证组件能加载——链接链路一断就每小时报「未出 token」，先修通道、别把任务 pause 掉。**定时签到要跑在自有浏览器（容器 Chromium / 服务器 Xvfb Chromium），不要占用用户 Mac 的浏览器**；无头模式能登录但出不了 Turnstile token，得用带显示的 Chromium，做法与坑见 `remote-browser-cdp-ops` 的「定时/日常自动化」节。拟人化点击轨迹与随机时刻调度的完整做法见 remote-browser-cdp-ops 技能的 humanized-cdp-ops 参考页。
 
 ## 两个必踩的坑
 
@@ -114,6 +114,12 @@ Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like 
 余额接口（DeepSeek/TikHub）只给余额、不给当日消费；火山控制台收支明细要逐笔看日期才知道今天有没有扣款（最近一笔若是旧日期，就是今天没花）。
 
 **各平台账户余额的「每日快照 + 日消耗台账」是另一类消费账**（上面的 cron 账本只算服务侧 token，不等于各平台余额变化）。用户要「各项目余额、每日消耗都得有」时，按 `references/daily-balance-ledger.md` 做。
+
+要回答「这钱花在哪个项目、有没有浪费、怎么优化」时，按会话/项目把 token 折成钱做逐项归因：会话 token 账在 `/opt/data/state.db`，**单价必须取自供应商账单页的「单价」列（火山账单概览/详情明细里用量和单价是两张现成的列），严禁用「账单金额 ÷ 本地 token」反推**——本地 state.db 的 token 比供应商账单用量少记 3~6 倍（输入约 2.9×、输出约 4.1×、缓存命中约 5.7×），反推出来的单价会虚高同样的倍数，用它算的金额和渠道比价结论方向都是错的（曾据此得出「火山比官网贵 2.7 倍、建议切走」，实际走节省计划是 4.6 折）。本地 token 只用来排相对结构和占比，绝对金额一律以供应商账单为准，未拿到账单前标「待核实」不给结论。**「全部成本」= 所有供应商 + 所有产品**：他说「我所有花出去的成本都算进去」「总的」时，服务器、云硬盘、流量包、对象存储、TokenHub、DeepSeek 充值全部进总账，不能只报 AI token；按供应商 × 月 出表（现金与原价分两列），带日均；缺的那家标「缺」并自己去登（有凭据别推给他）；未对平差额单列不硬凑。口径与表骨架见 `references/spend-attribution.md` 第 9 节。
+
+用户追问「是不是某某（蜂群/并行/风控）太费钱」时，**先用 `state.db` 里 `sessions.source` 分组把窗口内 token 折成占比再答**（`sessions` join `session_model_usage`，按 source 聚合 input/output/cache），别凭印象认账：实测主力永远是 `weixin` 主会话（几千轮带 25–41k 上下文，占七成多），`oneshot`/`subagent` 那几路一次一块多反而便宜。
+
+用户追问「哪部分资源消耗比较多、哪部分是无意义消耗、准确给出来、后面怎么优化（工程问题）」时，交付是**总盘分两块（Token 调用 vs 服务器/硬盘等基础设施）+ 角色分摊表 + 项目表 + 最贵会话榜 + 三档判定（可砍 / 有价值 / 可忽略）+ 对应整改令 P1-P3 的招**，分摊配方与判定规则见 `references/spend-attribution.md` 第 10 节。交付必须是明细全表（MD + CSV），不是概要，步骤与口径见 `references/spend-attribution.md`。**窗口按用户问的来**：他说「最近这么长时间」「这些项目」指的是 state.db 全量历史（跨几周、几千元级别），不是当前付费套餐覆盖的那一两天；拿套餐窗口去交差会被一句「N 块才包含几个项目」打回。
 
 ## Codex 用量额度：查当前 + 搭「快见底」告警
 
@@ -145,11 +151,15 @@ python3 /opt/data/scripts/balance_check.py --json   # 机读
 
 系统 `python3` 可能没装 `websocket-client`，一跑 CDP 就 `ModuleNotFoundError: websocket`。**不要写死解释器路径**——venv/解释器会被重建，旧路径会失效（曾指向已不存在的 `/opt/data/cache/pioenv/bin/python`）。跑之前当场探测哪个解释器带该模块：`for p in /usr/local/bin/python3 /usr/bin/python3; do "$p" -c "import websocket" 2>/dev/null && echo "$p OK"; done`，用探到的那个跑完整脚本；`/usr/local/bin/python3` 通常带。容器 python 常没有 pip、ensurepip 也会失败，别指望现场装。DeepSeek/TikHub 走 HTTP 那部分只用标准库，任何 python3 都能查——可先用系统 python 把这两家的数字报出来，再慢慢修 CDP。
 
-CDP 读登录页/抓二维码用 `scripts/cdp_tool.py`（list/read/activate/shot/js/open），比每次手拼 `Runtime.evaluate` 省事。
+CDP 读登录页/抓二维码用 `scripts/cdp_tool.py`（list/read/activate/shot/js/open），比每次手拼 `Runtime.evaluate` 省事。**它的第二个参数是 URL 或标题关键词，不是标签序号**——`cdp_tool.py read 5` 会返回 `NO_TAB`，要写 `cdp_tool.py read volcengine`；不带参数就是列标签。先空跑一次拿关键词再读。
 
 输出带币种符号（`¥`/`$`），因为 TikHub 计美元、DeepSeek 计人民币，混着报会让人误判还剩多少。两处改动后记得同步：skill 里的副本和部署副本。
 
+**接到「内耗治理 / 生产力最大化」类执行令时**：第一批只做只读基线审计（cron 独立 job 数分三档、压缩重复与中止、复盘增量的下限、重复工具调用连击、简单任务委派、首请求上下文构成、按 provider 定位本地与账单差额），落报告 + `cache/scratch/governance_baseline.json` 供后续每 3 天对照，再进实施批；测法、口径与硬约束见 `references/internal-waste-audit.md`。
+
 ## 报告口径
+
+用户报的套餐档位/平台和台账里的记录对不上时（例：说「300 元套餐」，台账里只有 200 元节省计划）：**先照台账那份去核实，别硬把旧记录套到新说法上**。读不到就报「没记过这个档位」，同时把当天能读到的数字全报出来（DeepSeek/TikHub 不需要登录），并直接问是哪家、哪个套餐。用户说过「你自己去登录」之后就不要再把登录推给他：凭据在手就自己登（火山账号密码可登），确实没凭据/撞上二次验证才说一句请他登。
 
 一行一家，只给数字和异常；没接通的那家直说“需 cookie”，不要含糊成“查询失败”。用户对“钱在动”很敏感，顺带说一句本次对话本身消耗了多少（前后两次余额差）比任何形容词都有说服力。
 
@@ -161,3 +171,8 @@ CDP 读登录页/抓二维码用 `scripts/cdp_tool.py`（list/read/activate/shot
 - **抖音 / 小红书**：普通用户没有“每日签到领钱”，只有创作者任务、直播任务和平台活动，全在 App 内。网页端接口是另一套且风控严，硬上有实际限流风险——而这类账号本身是用户做 IP 的资产，不值得为几毛钱去冒。
 
 可以承诺的是：每天的余额巡检、该充值的提醒、账目对账。不承诺代签到、代刷时长。用户报出具体平台和额度时再单独评估那一家。
+
+## 复盘教训（2026-12-23）
+
+- **禁止用「总金额 ÷ token」反推单价**：同一模型不同渠道单价差数倍，本地 token 又常少记（实测少记 2.9–5.7 倍），反推出来的价是错的，还容易据此给错的路由建议。只用官方刊例 + 供应商账单明细交叉验证，写清刊例价/账单抵扣/额度消耗/现金四种口径。
+- **账单要一次汇齐**：登录态失效时自己用存档的短信/邮箱验证码登录，不让主人扫码或重登；涉及的几家供应商同一次拉完再报，不半份给。

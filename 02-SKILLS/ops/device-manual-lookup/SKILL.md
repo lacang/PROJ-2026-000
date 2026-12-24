@@ -1,7 +1,7 @@
 ---
 name: device-manual-lookup
 category: ops
-description: "Use when 设备不会用，要按官方说明书给出操作步骤。"
+description: "按官方说明书查设备操作步骤"
 version: 1.0.0
 author: Hermes Agent
 license: MIT

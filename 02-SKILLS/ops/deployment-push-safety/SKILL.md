@@ -1,6 +1,6 @@
 ---
 name: deployment-push-safety
-description: Use when a push must be rollback-safe and dry-run verified.
+description: "可回滚且干跑验证的部署推送"
 version: 1.0.0
 author: 大骚鱼
 license: 自用

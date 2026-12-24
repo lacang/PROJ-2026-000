@@ -1,7 +1,7 @@
 ---
 name: m5stack-firmware
 category: engineering
-description: "Use when building or flashing M5Stack ESP32 firmware."
+description: "M5Stack ESP32 固件编译烧录"
 version: 1.0.0
 license: MIT
 author: Hermes Agent

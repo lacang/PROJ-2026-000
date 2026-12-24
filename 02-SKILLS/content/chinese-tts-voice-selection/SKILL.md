@@ -1,7 +1,7 @@
 ---
 name: chinese-tts-voice-selection
 category: content
-description: "Use when 挑或换中文 TTS 音色、本地语音模型部署与样本对比。"
+description: "挑中文 TTS 音色与本地部署对比"
 version: 1.0.0
 author: 大骚鱼
 license: 自用

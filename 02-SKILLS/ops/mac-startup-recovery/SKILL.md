@@ -1,7 +1,7 @@
 ---
 name: mac-startup-recovery
 category: ops
-description: "Use when a Mac won't boot or needs rescue."
+description: "Mac 无法启动救援"
 version: 1.0.0
 license: MIT
 author: Hermes Agent

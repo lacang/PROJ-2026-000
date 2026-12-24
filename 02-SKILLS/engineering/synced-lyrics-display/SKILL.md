@@ -1,6 +1,6 @@
 ---
 name: synced-lyrics-display
-description: Use when 要给外部音源做实时同步歌词屏。先测直连，直连可用走伴生桥接查LRC推屏。
+description: "外部音源实时同步歌词屏"
 version: 1.0.0
 author: 大骚鱼
 license: internal

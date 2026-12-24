@@ -1,7 +1,7 @@
 ---
 name: mac-remote-health-check
 category: ops
-description: "Use when 远程体检/排查一台 Mac（CPU/磁盘/内存/自启/Apple ID 报错/邮箱登录态）。"
+description: "远程体检 Mac 与排障"
 version: 1.0.0
 author: 大骚鱼
 license: 自用

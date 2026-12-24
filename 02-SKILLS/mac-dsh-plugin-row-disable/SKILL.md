@@ -1,6 +1,6 @@
 ---
 name: mac-dsh-plugin-row-disable
-description: Use when Mac 上 DSH 桌面 app 发热或要禁用插件行. SSH 排查、备份、改 patch 并验证.
+description: "Mac DSH 插件行禁用与排查"
 ---
 
 # Mac DSH 插件行级开关与发热排查
@@ -14,6 +14,7 @@ Mac 上的 DeepSeek Harness（DSH）桌面 app 因插件特效发热、风扇响
 - 已装插件与禁用记录：`~/.dsh/profiles/desktop/.dsh-market/state.json` 的 `installTimes`、`disabled`
 - 插件目录：`~/.dsh/profiles/desktop/node_modules/`
 - Electron 用户数据：`~/Library/Application Support/@deepseek-ai/dsh-desktop/`
+- 增装/升级插件（CLI 在 app 包里、node 在 `~/.dsh/dsh-runtimes/.../dependencies/`）见 `agent-harness-operations` 技能的 DSH 插件安装参考页。
 
 ## 定位特效
 1. 先跑 `timeout 12 ssh -o ConnectTimeout=8 mac 'echo MAC_OK'` 确认隧道。

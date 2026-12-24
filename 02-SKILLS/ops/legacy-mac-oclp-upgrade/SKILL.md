@@ -1,7 +1,7 @@
 ---
 name: legacy-mac-oclp-upgrade
 category: ops
-description: "Use when 老 Mac 用 OCLP 升到新版 macOS，远程 SSH 操作。"
+description: "老 Mac 用 OCLP 升级 macOS"
 version: 1.0.0
 license: internal
 author: Hermes Agent

@@ -1,7 +1,7 @@
 ---
 name: rootless-service-ops
 category: engineering
-description: "Use when installing or supervising services without root."
+description: "无 root 服务安装与守护"
 version: 1.0.0
 license: MIT
 author: Hermes Agent
@@ -241,6 +241,9 @@ SSH_ASKPASS_REQUIRE=force DISPLAY=:0 \
 - **坑：常驻采集器的库会以「行数看着正常、文件体积失控」的方式膨胀。** 别一上来就 DELETE：先按页归因（`dbstat`）问是哪张表、再按小时数轮次抓频率回归、最后才动保留策略；只删行不 VACUUM 不会让文件变小。完整配方（归因 SQL、两层保留、备份/VACUUM/验数、境外源 RSS 兜底）见 `social-content-opportunity-research` 的 `references/collection-pipeline-ops.md`，不要在这里再写一份。
 - **坑：把 token/订阅地址打进日志或汇报。** 包含它做过的 curl 输出、错误信息、`ps` 输出都可能带出来。要留证据就抽元数据（状态码、字节数、节点数），不要贴正文。
 - **坑：Python 服务的事件日志既写文件又刷 journald，是 logger 的 `propagate` 没关。** 子 logger 加了 FileHandler 后默认仍把记录传给 root logger，systemd journal 跟着灌满心跳类高频事件（实测设备看门狗心跳 5 分钟 63 条）。给该 logger 设 `propagate = False`，事件照写文件、不进 journal。改前备份源文件，改后 `py_compile` + 重启服务，再用 `journalctl -u <svc> --since <t> | grep -c '<事件>'` 验归零、`tail` 文件日志确认功能没坏——只压日志、不动业务。
+
+- **坑：复用第三方镜像自带的 HEALTHCHECK，容器会永久 unhealthy，服务其实好好的。** 基础镜像的 healthcheck 往往探它自己的业务路径（如 `/api/sidecar-health`），你只用它的 nginx 跑自己的静态面板时那条路径根本不存在，于是 failing streak 一路涨、`docker ps` 显示 unhealthy，容易被当成真故障去反复重建。重建容器时用 `--health-cmd "wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1 || exit 1" --health-interval 30s --health-retries 3` 覆盖成自己的探活路径，并把这两行写回 deploy 脚本，别只手工跑一遍。
+- **坑：`--read-only` + 非 root 用户（`user=appuser`）的镜像，nginx 一启动就报 Read-only file system 或 Permission denied 并退出。** 除了 `/tmp`，还要给 nginx 的日志目录挂可写 tmpfs，且必须放开权限位——tmpfs 默认 root:root 0755，非 root 进程照样写不进：`--tmpfs /var/lib/nginx/logs:rw,size=1m,mode=1777`（只写 `size=1m` 不够，会从 30 变成 13）。修完看 `docker logs` 确认没有 alert 行、`curl 127.0.0.1:<port>/healthz` 返回 ok、容器显示 healthy，三样齐了才算好。
 
 ## 参考
 

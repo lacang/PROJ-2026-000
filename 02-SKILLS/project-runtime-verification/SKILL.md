@@ -1,7 +1,7 @@
 ---
 name: project-runtime-verification
 category: engineering
-description: "Use when verifying a project really runs end to end."
+description: "项目端到端运行验证"
 version: 1.0.0
 license: MIT
 author: Hermes Agent

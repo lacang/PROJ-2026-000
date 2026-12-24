@@ -1,6 +1,6 @@
 ---
 name: grlife-custom-firmware
-description: Use when 从 GRLife 定制/更新理光 GR 固件或下胶片库。
+description: "GRLife 定制理光 GR 固件"
 version: 1.3.0
 author: hermes-agent
 license: MIT

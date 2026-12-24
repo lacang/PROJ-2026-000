@@ -1,6 +1,6 @@
 ---
 name: wuxing-jiankang
-description: 【年命纳音路线】当用户问八字健康、疾病、寿命、寿夭时使用。以年柱纳音五行旺衰、鬼旺身衰、天元赢弱为核心判断寿夭长短与疾病灾厄。需先过 wuxing-nayin 定年命纳音，问凶神走 wuxing-xiongshen，问大运走运走 wuxing-dayun。
+description: "五行精纪·健康"
 ---
 
 # 健康寿夭

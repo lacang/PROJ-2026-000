@@ -1,7 +1,7 @@
 ---
 name: shushu-router
 category: shushu
-description: "术数命理技能总路由：用户问八字、铁板神数、纳音、盲派、命理MBTI、把命理书蒸馏成技能时，先读本技能定流派和入口，再进具体子技能。"
+description: "术数命理总路由"
 version: 1.0.0
 author: 沐玄说技能包（本地整理）
 license: 自用

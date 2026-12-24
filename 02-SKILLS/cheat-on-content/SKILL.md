@@ -1,6 +1,6 @@
 ---
 name: cheat-on-content
-description: Use when 给内容打分、盲预测、T+3复盘、升级评分表。
+description: "内容打分、盲预测与 T+3 复盘"
 ---
 
 # cheat-on-content（网红作弊器）本机版

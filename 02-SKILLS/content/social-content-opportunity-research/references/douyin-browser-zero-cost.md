@@ -33,6 +33,16 @@ topic: 不花 TikHub 费用，从用户自己的登录态页面读全一条抖�
 
 **什么时候用这条通道：文案和评论都没点名项目时。** 录屏里只要闪过 GitHub 页，联络图上就能读出仓库名和当时的星数；vision 报出的拼写常不准，拿它在 GitHub search API 里搜，凭星数/许可/描述对回唯一仓库，再 `GET https://api.github.com/repos/<owner>/<repo>` 和 README 拿最低配置（vCPU/内存/Docker 之类）。视频画面里的星数是旧数，台账写「视频画面 X，查时 Y」。
 
+## 插件 / 桌面工具类视频的核实通道（npm + GitHub）
+
+视频点名的东西是「插件 / 桌面 agent 的扩展」时，多半就是 npm 包，直接查 npm 最快、免 key：
+
+- `npm view <pkg> version repository.url description license`（一次给存在性、版本、仓库、许可、定位；返回 E404 就换 `npm search <词>` 找个近名的包再 `npm view`）。
+- `curl -s https://api.npmjs.org/downloads/point/last-week/<pkg>` 拿周下载，当「是不是现役/热不热」的旁证。
+- 再回 `api.github.com/repos/<owner>/<repo>` 拿 `stargazers_count` / `pushed_at` / `license.spdx_id`（仓库 URL 从 npm 的 `repository.url` 拿，别自己猜）。
+- 台账用一张小表按「包 / 版本 / 仓库 / 星 / 周下载 / 许可」落四人一组的插件，最省字也最好核。
+- **先说清插件是给哪个运行时用的。** 视频讲 DSH（DeepSeek Harness）插件时，我们的底座是 Hermes，这类插件装不到 Hermes 上；回复第一句就点明「这是 DSH 的，不是我们这套」，再给四个的功能和核到的数字，最后问要不要在跑 DSH 的那台装一个——别写成「我们也能装」。
+
 ## 步骤（顺序固定）
 
 1. **解析短链**：`new_tab('https://v.douyin.com/xxx/')` → `wait_for_load()` → `js('location.href')`。
@@ -77,7 +87,9 @@ topic: 不花 TikHub 费用，从用户自己的登录态页面读全一条抖�
 - **判未登录态别只看「登录」两个字**：页面导航栏常驻「登录」入口、评论区写「请先登录后发表评论」，但标题、时长、赞评藏享数字照样渲染出来了——这算读到了，照常落台账，别因为看到登录入口就退 TikHub。真正的未登录是：标题/数字全空、只剩「加载中」/「视频数据加载中」、`document.title` 为空或只是个 emoji。等 8–10 秒重读一次仍如此才改走 TikHub，别 reload 多轮。
 - **登录态页面读不出来时先判死、再退 TikHub，别反复等。** 页面停在「加载中」且 `comments --vid` 回来 `{"count": 0, "comments": []}` 时，「真的没评论」与「CLI 没取到数」同形——不能把 0 写进台账当事实。区分办法：页面正文正常渲染并明写「抢首评」或「暂无评论」（同时互动栏评论位是 0）时，0 就是真事实，照写不用退 TikHub。等 8–10 秒重读一次仍空白才改走 TikHub：`GET /api/v1/douyin/web/fetch_one_video?aweme_id=` 拿 `item_title` / `desc` / `author.follower_count` / `statistics`（含 `collect_count`），`fetch_video_comments?aweme_id=&cursor=0&count=20` 拿热评；两条都要 `-o` 落盘再 parse（见 `tikhub-douyin-endpoints.md` 的控制字符坑），台账抓取通道如实写「TikHub」，章节要点那一栏写「页面未取到」，不编。
 - **退 TikHub 后要抽帧时，直链从 detail.json 拿。** `data.aweme_detail.video.play_addr.url_list[0]`（共 3 个备用 CDN）配 `-A <桌面UA> -e https://www.douyin.com/` 直接 curl；该 CDN 常很慢，前台 180s 超时只下来几 MB 时**别从头重下**，用 `curl -C -` 断点续传再跑一轮就能补齐。部分下载的 mp4 也能 ffprobe 出总时长、也能出前面若干帧，先看前段已能拿到大意；要全片就续传后再抽。
-- **抽帧联络图 4x4、单帧 480px 宽，vision 能逐格读字幕**（字幕短句清晰可读）；画面里同时有竖排身份标和底部字幕时，让 vision 按从左到右、从上到下逐格报字幕，比笼统问「讲了什么」准。
+- **抽帧联络图 4x4、单帧 480px 宽，vision 能逐格读字幕**（字幕短句清晰可读）；画面里同时有竖排身份标和底部字幕时，让 vision 按从左到右、从上到下逐格报字幕，比笼统问「讲了什么」准。一张 4x4 拼图读 132 秒的口播/信息卡视频一次就够，`fps=1/8` 即可，不必先切帧。
+- **vision 读卡片上的小字会串句，只有名字/编号/数字能当事实。** 拼图里插件名、大数字、片尾对比（装前→装后）读得准，每条功能描述的小字常被重组成错的句子（半句截断、词序打乱）。台账把功能写成「视频称…」或改回 npm `description` / README 的说法，别把 vision 的转述当引文；「装之前 1,284,930 → 装之后 974,555」这类数字照抄并注明口径未说明。
+- **免登录 curl 通道对中等长度视频也走得通，不必先开浏览器登录态。** 132 秒视频照样能拿到 `_ROUTER_DATA` 全部互动数据、19 条评论、`play_addr` (playwm) 直链，`curl -sL -m 120 -A '<iPhone UA>' -e 'https://www.douyin.com/' -o v.mp4` 下到 8.6MB 完整 mp4。用户在车里/半夜甩链接时，先跑这条，成了就省掉浏览器那套。
 - **口播里的项目成绩回官方 API 核，不照抄。** 视频说「XX 突破 N 万 Star」时：`curl -x http://127.0.0.1:7890 -A 'HermesArtArchive/1.0' https://api.github.com/repos/<owner>/<repo>` 读 `stargazers_count` / `forks_count` / `license.spdx_id` / `created_at`；owner/repo 不确定先用 web_search 定位。台账写「某日读：Star N、Fork M」，再和口播数字对照——核实到的比口播更值钱。录屏里的星数常是旧截图（实测视频画面 3.8k、当天 API 已 11 万），一律以 API 为准并在台账注明「视频画面显示 X，实际 Y」。
 - **口播自称「某人作品贡献者 / 提交 N 次没被采纳」用 PR 搜索核。** `search/issues?q=repo:<owner>/<repo>+author:<login>+is:pr` 加 `+is:open` / `+is:merged` / `+is:closed` 各取 `total_count`，台账写「共 N 个 PR，开 X / 关 Y / 合并 0」；0 merged 就不在仓库 contributors 列表，自称「最大贡献者」照实标注「自称，无 PR 进主干」，但 PR 数可能比口播更多——不因身份自称就否掉整条。账号（login）怎么定：视频作者→项目 NOTICE/README/PR 里点名的维护者账号，再对照 GitHub 用户主页的姓名/bio 坐实。
 - **口播说「永久开源」先读 LICENSE / NOTICE / README，不是看标签。** 「源码公开」＋ PolyForm Noncommercial 这类＝非商用许可，**不属于 OSI 开源**；常见形态是历史提交保持 MIT、新加部分限非商用（NOTICE.md 会明说哪部分适用哪个许可）。同时读 README 的收费口径：是否要求登录作者自家账号、按积分计费、无需自备 API key——这决定「开源免费自托管」成不成立。跨平台也要看 README 表格：macOS 完整、Windows/Linux 常只是命令行预览，评论区问安装包就是旁证。

@@ -1,6 +1,6 @@
 ---
 name: proactive-followup
-description: Use when 用户交代未决事项要盯、要主动追问、或说「先不推/给个时间线」。
+description: "未决事项盯办与主动追问"
 version: 1.0.0
 ---
 

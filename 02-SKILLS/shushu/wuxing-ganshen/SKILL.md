@@ -1,6 +1,6 @@
 ---
 name: wuxing-ganshen
-description: 【年命纳音路线】当用户问天干合化、干支配置吉凶时使用。以年干为立极点，看十干合化真五行、转角进退、干支杂犯，判断命局贵气与灾厄。需先过 wuxing-nayin 定年命纳音体象，问禄马贵神走 wuxing-jishen。
+description: "五行精纪·干支"
 ---
 
 # 干支论（十干·干合·支神）

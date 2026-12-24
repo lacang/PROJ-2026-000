@@ -1,6 +1,6 @@
 ---
 name: lan-admin-access
-description: "登录 LAN 内设备后台做只读体检。"
+description: "登录 LAN 设备后台只读体检"
 version: 1.0.0
 license: MIT
 author: Hermes Agent

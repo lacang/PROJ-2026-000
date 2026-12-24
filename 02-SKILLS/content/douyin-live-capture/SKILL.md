@@ -1,7 +1,7 @@
 ---
 name: douyin-live-capture
 category: content
-description: "Use when 要给正在播的抖音直播录像并整理话术。"
+description: "抖音直播录像与话术整理"
 version: 1.0.0
 license: MIT
 author: Hermes Agent

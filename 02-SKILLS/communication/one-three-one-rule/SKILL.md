@@ -1,6 +1,6 @@
 ---
 name: one-three-one-rule
-description: "1-3-1 decision briefs: problem, three options, one pick."
+description: "1-3-1 决策简报（问题/三选一/推荐）"
 platforms: [linux, macos, windows]
 version: 1.0.0
 author: Willard Moore

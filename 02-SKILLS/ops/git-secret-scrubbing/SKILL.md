@@ -1,6 +1,6 @@
 ---
 name: git-secret-scrubbing
-description: "Use when 清理 git 历史凭据或私仓转公有。审计全历史→清洗→验空→改可见性。"
+description: "清理 git 历史凭据与私仓转公有"
 version: 1.0.0
 license: MIT
 author: Hermes Agent

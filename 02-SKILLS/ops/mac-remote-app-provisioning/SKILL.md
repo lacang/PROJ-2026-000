@@ -1,6 +1,6 @@
 ---
 name: mac-remote-app-provisioning
-description: Use when 通过 SSH 给 Mac 桌面 App 配模型/权限/自启或升级桌面 App 与 CLI。
+description: "SSH 配 Mac 桌面 App 与升级"
 version: 1.1.0
 author: Hermes Agent
 license: MIT
@@ -68,6 +68,13 @@ metadata:
 - **装第三方 .pkg（Tailscale 这类）**：在服务器下包（Mac 上 curl `pkgs.tailscale.com` 返 502，服务器能通），`ssh mac 'cat > /tmp/x.pkg' < x.pkg` 传 22MB 没问题；装包要管理员授权（本机密码不要写进命令行参数）。装包返回 0 只说明 App 到了 /Applications，**不等于能用**：带网络扩展的 App 还要用户在 GUI 里批准系统扩展，先 `systemextensionsctl list` 看对应 bundle 状态，`[activated disabled]` 就是没批、`[activated enabled]` 才算生效；没批前 `tailscale up --auth-key=…` 会一直挂着不返回，必须用本机 `timeout` 包住。
 - **验收**：`defaults read <Info.plist> CFBundleShortVersionString` 和 `/usr/local/bin/codex --version` 都等于目标版本号才算完；后台装完记得 `open -a "DeepSeek Harness"` 把 App 拉起来。
 - 下载大文件（DMG 300MB+、tar.gz 130MB+）加 `curl -fL --retry 3`，整个流程放后台跑，别占对话。
+
+### 8. GitHub 拉不动时给 Mac 配代理（ClashX 装着但没跑）
+
+- 症状：`ssh mac 'curl -m 60 https://github.com/.../releases/download/...'` 挂满超时。`~/.zshrc` 里明明有 7890 的 export 块（带 `if nc -z 127.0.0.1 7890` 门），但 `lsof -nP -iTCP:7890 -sTCP:LISTEN` 空 = ClashX 没启动，块直接跳过。
+- 起代理：`ssh mac 'open -a ClashX'`（走 GUI 会话），等 5~6 秒再看 7890 有 Listen；`curl -sI -x http://127.0.0.1:7890 -m 15 https://github.com` 回 `200 Connection established` 才算通。
+- **.zshrc 只对交互 shell 生效**，桌面 App（如 DSH 的 bash 工具）抓不到 7890，必须另落两处：`~/.curlrc` 写 `proxy = "http://127.0.0.1:7890"` + `noproxy = "localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12,*.local,*.cn,<服务器IP>"`（服务器直连，别把 ssh/内网绕进代理），以及 `git config --global http.proxy` / `https.proxy`。改完实测一条 range 下载看速度（走代理 1MB/s 以上）。
+- ssh 到 Mac 的命令跑在 zsh 里：`echo ===` 会触发 glob 报 `no matches found`，分隔符写 `echo '---'`（带引号）。
 
 ## 坑
 

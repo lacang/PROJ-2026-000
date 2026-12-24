@@ -1,6 +1,6 @@
 ---
 name: c152-aquarium-art
-description: "Use when 给 C152 圆屏做赛博鱼缸：精修鱼素材、游动动画、圆屏构图、水感。"
+description: "C152 圆屏赛博鱼缸素材与动画"
 version: 1.0.0
 license: MIT
 author: Hermes Agent

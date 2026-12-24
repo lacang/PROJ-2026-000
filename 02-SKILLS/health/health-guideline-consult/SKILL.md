@@ -1,7 +1,7 @@
 ---
 name: health-guideline-consult
 category: health
-description: "Use when 症状要按指南核实、准备门诊、复核药品护肤清单。"
+description: "症状按指南核实与门诊准备"
 version: 1.0.0
 license: MIT
 author: Hermes Agent

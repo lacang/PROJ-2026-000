@@ -1,6 +1,6 @@
 ---
 name: full-capability-workflow
-description: "Use when 收到任务或回话前。强制自检：扫技能、穷尽调研、列全再问、证据纪律、长活后台。"
+description: "接活自检：扫技能、调研、证据纪律"
 version: 1.0.0
 license: MIT
 author: Hermes Agent
@@ -92,6 +92,14 @@ metadata:
 - `session_search` 的 FTS5 对中文词默认按 AND 拼，零命中不等于没聊过；先换 OR/单词再试。
 - 仍找不到时直接查库：Python `sqlite3` 读 `/opt/data/state.db`，表 `messages(id, session_id, role, content, timestamp)` join `sessions(id, title)`，用 `content LIKE '%关键词%' AND role='user' AND timestamp > strftime('%s','YYYY-MM-DD')` 按时间排序读最近几条用户原话（时间戳是 unix epoch，显示时 +8 小时）。用户说的「那天」就是最近几天，直接扫最近几天的 user 消息最准，比关键词更长可信。
 - 找到任务后先核实现场而不是重启：亮点就在手边的状态文件 / 日志 / 远程机器实装清单，确认哪些已经做了、哪些没做完，再接着做。
+
+## 用户口述/同音字指代的对象查不到时
+用户报的名字常常是语音转写或手滑的同音字（「天医」实为「太医」），一次 grep 零命中不代表没有这个东西。查不到时按顺序换拼法再问：
+1. **同音/近音变体逐个试**：把每个字换成同音字（天/太、yi 开头的医/翼/意/一）再搜；项目名往往是两个字内、口语常见词。
+2. **别只搜 workspace 的 md**：先 `search_files(pattern, target="files")` 在 /opt/data 下找目录名，再查 `/opt/data/projects/`、`/opt/data/work/`、`/opt/data/pv-extra/`。
+3. **查 cron 与监控任务**：`grep -rl '<词>' /opt/data/cron/jobs.json /opt/data/scripts /opt/data/cron/output`——盯办类 cron 的输出里往往直接写着项目名和当前状态，命中后一次拿全状态。
+4. **查 state.db 的 messages**（role='user'）和日志 `logs/agent.log` 看这个词最近是否在别的会话里出现过。
+5. 都查不到再问，问法给上你查到的唯一近邻猜测（如「只查到六爻神煞里的天医」），别干巴巴问一句「你说的是哪个」。
 
 ## 技能体系维护
 - 改技能用 `skill_manage`，只动自己 profile 的，不碰别人。

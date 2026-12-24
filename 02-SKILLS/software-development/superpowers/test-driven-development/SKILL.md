@@ -1,6 +1,6 @@
 ---
 name: test-driven-development
-description: Use when implementing any feature or bugfix, before writing implementation code
+description: "TDD 先写测试再实现"
 ---
 
 # Test-Driven Development (TDD)

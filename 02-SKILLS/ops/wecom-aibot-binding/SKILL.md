@@ -1,6 +1,6 @@
 ---
 name: wecom-aibot-binding
-description: Use when 要把 DSH/Hermes 接企业微信长连接或排障853000。用dsh-im RPC绑定并验证。
+description: "企业微信长连接接入与排障"
 version: 1.0.0
 author: Hermes Agent
 license: MIT

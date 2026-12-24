@@ -1,6 +1,6 @@
 ---
 name: mac-intel-source-rebuild
-description: Use when 只发 arm64 的 macOS 开源项目要在 Intel Mac 上自己编出来装上并跑通。
+description: "Intel Mac 自行编译 arm64 项目"
 version: 1.0.0
 author: Hermes Agent
 license: MIT

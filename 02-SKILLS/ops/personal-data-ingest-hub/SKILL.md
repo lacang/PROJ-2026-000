@@ -1,7 +1,7 @@
 ---
 name: personal-data-ingest-hub
 category: ops
-description: "Use when 要把手机 App/设备数据定时收进自建服务器并落到 GitHub 私有仓。"
+description: "手机设备数据定时收进服务器"
 version: 1.0.0
 license: MIT
 author: Hermes Agent

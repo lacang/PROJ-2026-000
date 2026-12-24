@@ -1,6 +1,6 @@
 ---
 name: thinking-second-order
-description: When a change has effects past the immediate fix—incentives, scale, feedback—trace consequence chains with timing and probability before committing.
+description: "二阶效应与长期影响"
 disable-model-invocation: true
 ---
 

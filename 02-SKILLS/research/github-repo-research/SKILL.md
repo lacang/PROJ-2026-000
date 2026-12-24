@@ -1,6 +1,6 @@
 ---
 name: github-repo-research
-description: Use when mining GitHub for repos or vetting tool lists.
+description: "GitHub 仓库挖掘与工具清单核验"
 version: 1.0.0
 author: Hermes Agent
 license: MIT

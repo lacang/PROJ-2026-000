@@ -1,6 +1,6 @@
 ---
 name: third-party-agent-framework-adaptation
-description: Use when adopting third-party agent tools onto Hermes.
+description: "第三方 agent 工具接入 Hermes"
 version: 1.0
 author: hermes-agent
 license: MIT

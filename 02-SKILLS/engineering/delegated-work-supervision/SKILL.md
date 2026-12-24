@@ -1,7 +1,7 @@
 ---
 name: delegated-work-supervision
 category: engineering
-description: "Use when 要派活/后台/子代理/定时任务或用户催进度。目标式任务、超一回合的活也用。长活后台，主会话陪聊。"
+description: "派活/后台/子代理/催进度监督"
 version: 1.0.0
 license: MIT
 author: Hermes Agent
@@ -19,7 +19,7 @@ metadata:
 - 任务量明显超过一个回合能做完的量（多文件改造、长审计、批量部署、要反复试错）
 - 你手上有并行手段：子代理、定时任务、后台进程
 - 用户开始催"怎么还没好"、"我的消息怎么在排队"——这是流程问题，不是能力问题
-- 用户问「dsh 那边进度怎么样 / 它在不在干」「它在跑的那个项目是什么、靠不靠谱」「蜂群在干嘛」——先 `ps -eo pid,etimes,cmd | grep -E 'dsh headless|dsh web'` 看在跑的线，再看最新会话目录 mtime（`ls -lt <本机凭据文件>/sessions/*/`，按 cwd 分 slug）与 `/opt/data/cache/scratch/dsh_card*.log` 尾部、`08_System/工程交接/*回执*.md` 最新几份；一条都没跑就照实说「没在跑、最后收尾的是哪几单」，别编在跑。读会话事件的判法见 `references/dsh-session-progress-reading.md`。
+- 用户问「dsh 那边进度怎么样 / 它在不在干」「它在跑的那个项目是什么、靠不靠谱」「蜂群在干嘛」——先分层枚举，不能只 `ps | grep dsh headless` 就答「没在跑」：Mac 桌面端的项目在 Mac 上跑（`ssh mac` 看 `~/Documents/deepseek-harness/*/default-workspace/<项目>/` 的 `state/`、`logs/`、`docs/` mtime，`ps aux | grep DSH`），容器里 `dsh web`/`dsh_bridge_server.py` 在听也证明不了有人在干活；服务器侧看 `<本机凭据文件>/sessions/*/` 最新目录 mtime、`/opt/data/cache/scratch/dsh_card*.log` 尾部、`08_System/工程交接/*回执*.md` 最新几份。一条都没跑就照实说「没在跑、最后收尾的是哪一单」，别编在跑。读会话事件的判法见 `references/dsh-session-progress-reading.md`。只读查某个项目「做到哪一步 / 卡在哪 / 下一步」时，盘上文档只是声称，还要回真机读一眼当前状态（如电视 `adb shell dumpsys window | grep mCurrentFocus`）；没报错但产物停在中间就是没干完，别硬编卡点，判法见同一份 reference 的「只读问某个项目现在什么情况」节。
 
 ## 两个执行体的分工：当前 Hermes vs 大肥鱼
 
@@ -103,6 +103,8 @@ metadata:
 - **派 DSH 任务默认走网关（用户 2026-12-21 定的通道）**：手机 App 的「进行中」只认 `dsh web` 网关登记的 `live` 会话，直接起 `dsh headless` 的会话在 App 列表里是 `live:false`。网关接口在 `http://127.0.0.1:3080/m/api`（`x-mobile-token` 头），列表/建会话/发消息的字段、token 文件路径和未证实项见 `weixin-dsh-bridge` 的 `references/headless-io-and-gateway.md`「派单走网关」节。首次用先建一条测试会话、回读 `GET /m/api/sessions` 的 `live:true` 再投正式任务；真要退回直起 headless 时，回复里明说 App 里看不到进行中。
 
 `bash /opt/data/scripts/dsh_bridge.sh "问题" [session_id]` 是转给 dsh headless 的便捷脚本，但有两个坑（2026-12-01 实战）：
+
+- **bridge 的「completed（exit 0）」可能是假完工，日志 0 字节也不代表没在跑。** 前台 terminal 里用 `nohup bash dsh_bridge.sh ... &` 一跑就回 exit 0，但 dsh headless 子进程会脱壳（ppid=1）继续干十几分钟，stdout 缓冲到结束才吐。收到完工通知先 `ps -eo pid,ppid,etime,args | grep '[d]sh headless'` 核对：看到 ppid=1 的那条还在跑就别重派（重派 = 两路同改一个目录、双倍 token），要停就 kill 整棵子树 pid。派单统一用 `terminal(background=true, notify_on_complete=true)` 直接跑，不包 nohup；验收只认产物文件落盘。
 
 - **在后台 shell 里再套 `nohup ... &` 会被杀**：派单 shell 一退出，nohup 起的 dsh 子进程跟着没了，日志 0 字节、任务根本没跑。要后台派 dsh，用 `terminal(background=true, notify_on_complete=true)` 直接跑，让 Hermes 托管进程，别在外面再包一层 nohup。前台 terminal 调用里写 nohup/setsid/`&` 会被工具直接拒掉（报 shell-level background wrapper），改 background=true 重发即可，不要绕。
 - **bridge 把 stderr 丢进 `/dev/null`**：dsh 启动失败也看不到报错，只留空日志，看起来像「成功但没输出」。要能诊断就直接调 `<本机凭据文件>/bin/dsh headless "<prompt>" > log 2>&1`，并设 `DSH_HOME=<本机凭据文件>`、`HUNYUAN_API_KEY="$(cat <本机凭据文件>)"`、代理 `http_proxy=http://127.0.0.1:7890`。
@@ -357,6 +359,15 @@ metadata:
 
 超时自主做的，汇报必须写全三样：**我替你选了哪个 → 为什么（一句）→ 怎么退回去（命令或文件路径）**。不写退路的自主决定等于给用户挖坑。
 
+### 授权令的阶段接续不等人（用户原话：「好像就卡在我这了，这种情况不可以出现」）
+
+- 用户下的是整改令/工程令、里面写了自主推进的：**一阶段产出报告后不等他回复、不等批准，直接派下一阶段**；别把「等他点头」当默认。他离线、没看到消息、正忙的时候流程也得往前走。
+- 并行多条治理线用**自动接续器**串起来（脚本如 `/opt/data/scripts/governance_runner.sh`）：`while` 轮询阶段报告文件的 glob → `bash /opt/data/scripts/dsh_bridge.sh "读 <下一批任务卡>" >> batchN_dsh.log 2>&1` → 记一行日志。用 `terminal(background=true, notify_on_complete=true)` 起。它不经过聊天触发，所以不会卡在用户那一侧。
+- 报告文件名是执行体自己起的，会跟任务卡写的不一致：轮询用 glob（`*存储治理阶段1*.md`）兜底，别写死单个文件名，否则两边互相等死。
+- 只有四类事停下来把影响和回滚说清：不可逆删除、额外付费、权限边界变化、需要重建容器/重启 docker 让 Hermes 中断的步骤。其余可逆改动照做并在报告写清回滚。
+- 阶段任务卡里把「⚠️ 需要维护窗口」的项单独列一节，让执行体只写不做，留给主会话统一挂窗。
+- 配置改动要**重启网关**才生效（`s6-svc -r /run/hermes-service/gateway-default`，微信断十几秒）：先发回执，再写个后台脚本 `sleep 60~120; s6-svc -r ...; sleep 30; ps -eo pid,etime,args | grep hermes` 延迟重启；重启后 `tail -5 logs/gateway.log` 看 inbound 正常、没掉消息。不要在同一回合里当场重启——回复会发不出去。
+
 ### 没回话的那段时间：转去对标学习，不许空转
 
 用户两三轮没回话，不等于可以停着。默认动作是**出门找标准答案**，优先级从高到低：
@@ -464,6 +475,9 @@ ps -eo pcpu,rss,etime,cmd --sort=-pcpu | head -6
 
 ## 反模式清单
 
+- ❌ 用户问「各端正在跑什么 / DSH 现在在干嘛」只查容器 `ps`、`cronjob list`、DSH 台账就答「没在跑」——Mac 桌面 DSH 的项目在 Mac 的工作区里，跨端 agent 的缺口要在**它自己那台机器的工作目录**找（`ssh mac` 看 `default-workspace/<项目>/{state,logs,docs}` 的 mtime）。
+- 回话按「项目名 → 已建成什么（可数的产物 / 真实验证输出）→ 最后一步动作 → 卡没卡」四句，不报进程名、不贴命令；**语音转写的项目代号对不上名字时不照字面查也不反问**（「电视调适」就是电视那边那个项目），先去 Mac 工作区按最新目录认。
+- **Mac 桌面 DSH 的项目在 Mac 的工作区里，不在容器会话目录里**：`ssh mac` 看 `~/Documents/deepseek-harness/default-workspace/<项目>/`，`README.md` 认项目、`docs/*.md` 列方案、`state/<名称>/` 是它自跑过的证据（`verify.txt`、`*.ocr.txt`、截图）、`logs/` 末行给最后动作。目录 mtime 几分钟内动 = 真在跑；半天前就停 = 已收尾。容器 `ps` 里没 `dsh headless`、`<本机凭据文件>/sessions` 最新 mtime 停在昨晚，不等于没活。
 - ❌ 用户说「把这个项目优化一下」这类开放长活时，先在主会话连跑探查链（找仓库、读 PROJECT.md、读技术债、翻源码结构）——探查本身就是长活，直接派后台让那条线自己做；对着探查的每一秒用户都会发火，明确说过「敢亲手弄就弄死你」
 - ❌ 等用户回话而不设上限，人不在就整晚空转
 - ❌ 自己从头写已有成熟方案的东西（看板、采集、转写先找现成的）

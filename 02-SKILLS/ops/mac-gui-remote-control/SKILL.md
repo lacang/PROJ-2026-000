@@ -1,6 +1,6 @@
 ---
 name: mac-gui-remote-control
-description: Use when 要通过 SSH 控制 Mac 桌面 App 的图形界面（点击、打字、切会话、截图取证）。
+description: "SSH 控制 Mac 桌面 GUI 与截图"
 version: 1.0.0
 author: Hermes Agent
 license: MIT
@@ -133,3 +133,7 @@ curl -s http://127.0.0.1:9223/json   # 拿 webSocketDebuggerUrl
 ## 已验证
 
 对 dsh 桌面 App（Electron）实测成功：激活窗口、按截图坐标点击输入框、键入字符串并 vision 确认落入输入框、Cmd+A + Delete 清空无残留。
+
+## 复盘教训（2026-12-23）
+
+- **「全关应用」先列保留清单**：ClashX、ssh 隧道与 launchd 桥（com.dsh.bridge / com.dsh.tunnel）、常驻服务、Finder 不能关；关掉 ClashX 会让 Codex/ChatGPT.app 卡在毛玻璃。清单先发给主人再执行。

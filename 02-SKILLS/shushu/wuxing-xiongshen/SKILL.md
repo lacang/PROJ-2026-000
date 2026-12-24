@@ -1,6 +1,6 @@
 ---
 name: wuxing-xiongshen
-description: 【年命纳音路线】当用户问八字有没有灾、羊刃三刑空亡怎么断、贫贱凶恶局时使用。以凶神（劫杀/亡神/羊刃/三刑/六害/空亡/冲破）与贫贱凶恶局论灾病贫夭，兼看凶神克身与否。需先过 wuxing-nayin 定年命纳音，问吉神走 wuxing-jishen。
+description: "五行精纪·凶神"
 ---
 
 # 凶神贫贱局

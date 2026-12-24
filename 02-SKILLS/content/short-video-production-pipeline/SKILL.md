@@ -1,6 +1,6 @@
 ---
 name: short-video-production-pipeline
-description: Use when 要把短视频制作串成自动化流水线. 先盘点现成零件再写薄编排层，默认干跑.
+description: "短视频制作自动化流水线"
 version: 1.0
 author: hermes-agent
 license: MIT

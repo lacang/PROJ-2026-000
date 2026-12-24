@@ -1,7 +1,7 @@
 ---
 name: redteam-visualization-lab
 category: engineering
-description: "Use when 搭攻防/威胁态势可视化大屏、红蓝智能体对抗底座、把对抗事件注入大屏，或对这套系统做诚实验收。"
+description: "攻防态势可视化大屏验收"
 version: 1.0.0
 license: MIT
 author: Hermes Agent

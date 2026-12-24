@@ -1,6 +1,6 @@
 ---
 name: print-pdf-pack
-description: Use when Chinese docs must ship as print-ready A4 PDFs.
+description: "中文文档排版为印刷级 A4 PDF"
 ---
 
 # 中文打印 PDF 成套交付

@@ -3,7 +3,7 @@ name: Prediction
 slug: prediction
 version: 1.0.0
 homepage: https://clawic.com/skills/prediction
-description: Forecast uncertain outcomes with base rates, reference classes, calibration loops, and explicit scorekeeping.
+description: "用基准率与参考类预测不确定结果"
 changelog: Initial release with question design, calibration, forecast review, and post-mortem workflows for probabilistic forecasting.
 metadata: {"clawdbot":{"emoji":"🔮","requires":{"bins":[]},"os":["linux","darwin","win32"],"configPaths":["~/prediction/"]}}
 ---

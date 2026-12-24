@@ -1,6 +1,6 @@
 ---
 name: static-dashboard-data-update
-description: Use when 要把 Excel 明细的某周期数据更新进静态看板并验证上线。
+description: "Excel 周期数据更新静态看板"
 version: 1.0.0
 author: 大骚鱼
 license: 自用

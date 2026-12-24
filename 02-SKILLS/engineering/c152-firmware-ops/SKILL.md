@@ -7,7 +7,7 @@ metadata:
   hermes:
     tags: [c152, esp-idf, firmware, kanban, automation]
     related_skills: [m5stack-firmware]
-description: Use when 编译 C152 固件或推进手表项目。修 ESP-IDF 环境、用 kanban 自运转。
+description: "C152 固件编译与手表项目"
 ---
 
 # C152 手表固件与项目自运转

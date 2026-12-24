@@ -1,6 +1,6 @@
 ---
 name: mac-remote-file-curation
-description: Use when cleaning or archiving a Mac's files over SSH.
+description: "SSH 清理归档 Mac 文件"
 version: 1.0.0
 author: Hermes Agent
 license: MIT

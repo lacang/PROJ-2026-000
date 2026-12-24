@@ -1,6 +1,6 @@
 ---
 name: remote-browser-cdp-ops
-description: Use when driving a logged-in remote browser via CDP.
+description: "通过 CDP 驱动已登录远程浏览器"
 version: 1.0.0
 author: Hermes Agent
 license: MIT
@@ -43,6 +43,25 @@ metadata:
 4. 转发会随网络抖动断。断了先看反向隧道还在不在（`ssh root@<host> 'ss -tln | grep 2222'`），隧道自愈后重建转发即可；**不要因为转发断了就重启浏览器**，那会白丢一次登录态。
 5. 目标机睡眠等于整条链路断：CDP 调试端口和反向隧道都在那台机器上，它一睡 `ssh` 报 `Connection timed out during banner exchange`、CDP 调用抛 `WebSocketTimeoutException`。排查先 `pmset -g assertions | grep -iE 'PreventSystemSleep|caffeinate|amphetamine'` 看防睡眠断言是否还在，别急着改电源设置或再加防睡眠进程——常驻 `caffeinate -dimsu` 或 Amphetamine 往往已在保底。用户要求机器常醒时，自动化里不要发 `pmset displaysleepnow` 强制息屏。
 
+## 定时/日常自动化：用自有浏览器，别占用用户的 Mac 浏览器
+
+一次性读数（查余额、看控制台、扫码登录）才借用户的浏览器；**每天自跑的签到/巡检一律放自有浏览器**——别把定时任务跑在他 Mac 的 Edge + 调试端口上，那会碰他的标签页、登录态和系统代理设置，而且用户明确反感（「这个破活，别放我浏览器上，你自己不是有浏览器吗」）。
+
+- 容器自带 Chrome for Testing：`ls /opt/hermes/tools/chromium-*`（如 `chromium-1254/chrome-linux64/chrome`，版本目录会换，现找）。无窗口起法：`--headless=new --no-sandbox --disable-gpu --user-data-dir=/opt/data/state/<站点>-chrome --remote-debugging-port=9333`，用 `subprocess.Popen(..., start_new_session=True)` 常驻；cookie/登录态落在 user-data-dir，登录一次长期复用。
+- **不要改共享的 `cdp.py`**（它绑死 9223→Mac）；另写 `local_cdp.py`（BASE=`http://127.0.0.1:9333`，`pick()` 直接用 `webSocketDebuggerUrl`、不做 9222→9223 替换），任务脚本 `import local_cdp as cdp`。ensure 函数改成「探 9333，不在就拉起本机 Chrome」。
+- 登录：neworld.tv 账密直登（凭据在 `.credentials.md`），首次直接过、无验证码；登录页的图形验证码 input 默认隐藏，只在失败后才出现（`offsetHeight==0` 就不要去填它）。
+- 坑：**`--headless=new` 能登录、能读正文，但 Cloudflare Turnstile 只注入 hidden input、不生成 iframe，token 永远为空**——`typeof window.turnstile === 'object'` 也照样（实测 `#checkin-turnstile` 里只有空的 `div`+`input`，等多久都不出）。换真实 UA 去掉 HeadlessChrome 也不行。要过 Turnstile 得用带显示的 Chromium：宿主机有 `/usr/bin/Xvfb` 和 `/usr/bin/chromium-browser`，`Xvfb :77 -screen 0 1280x900x24` + `DISPLAY=:77 chromium-browser --no-sandbox --user-data-dir=... --remote-debugging-port=9333`，容器里 `ssh -N -L 9333:127.0.0.1:9333 root@<host>` 转发后再连 9333。这条有头路线尚未做完整签到端到端验证，切过去后先 `--dry`/单步跑一次再交给 cron。
+- 清自己起的浏览器按 PID 或 `pgrep ... | xargs kill`，别 `pkill -f "chromium-1254/..."`——模式会匹配到执行它的 shell 自己的命令行，整条命令被信号 15 打断；非要 pkill 就写带括号的正则（`chromium-125[4]`）。
+
+## 跨域 iframe/OOPIF 表单：直接拿子帧的 DOM
+
+当表单位于跨域 iframe（例如 Apple 的 `appleid.apple.com/widget/account/`）：
+
+- 先看父页 CDP `Page.getFrameTree()` 的 `childFrames`；有子帧就把 `frame.id` 交给 `Page.createIsolatedWorld(frameId=..., worldName="hermes")`，拿 `executionContextId`，之后所有 `Runtime.evaluate` 都带这个 `contextId`。这样能在子帧里读 `document.body.innerText`、列 input/select、读写值，不用靠坐标也不依赖恒为 null 的 `contentDocument`。
+- 子帧一旦导航/重载（页面自身刷新，或代理节点抖动导致加载失败后重挂），旧 context 会销毁，`Runtime.evaluate` 报 `Cannot find context with specified id`，之前填的字段也会被清空。先 `Network.enable` 抓一轮失败请求（`ERR_CONNECTION_RESET` 等）确认是线路抖动还是页面逻辑；换稳定出口后重新 `Page.getFrameTree()` + `Page.createIsolatedWorld()`，从头重填，并在提交前回读每个字段值确认没被重置。
+- 重载可能是异步晚到的：拿到新 context 后先等页面稳定再填；关键 select（国家/地区）在提交前必须再核一次值。
+- `Page.getFrameTree()` 列不出子帧时（取决于站点/进程模型），才退回父页 iframe rect 的截图法（见下文二维码段）。
+
 ## 开标签读页面（复用已登录会话）
 
 要在同一个已登录的浏览器里查多个页面，别重启浏览器，直接开新标签——新标签继承该浏览器 cookie，登录态跟着走：
@@ -55,6 +74,34 @@ metadata:
 - **常驻/不关的标签页 DOM 会停在旧状态**：定时 CDP 任务复用的标签页，正文和按钮可能还是上一次执行留下的（昨天显示「已签到」，今天其实没签）。读状态、判按钮前先 `Page.reload({"ignoreCache":true})` 并 sleep 数秒，再重读。
 - **成功判定别只看一个可能异步滞后的状态字段**（如「上次签到时间」）：点完立刻读它常常还是旧值，脚本会误报失败。要认操作当场返回的证据（「签到获得 XXX 流量」之类文本、按钮变成「已签到/已领取」），状态字段只作辅助。判按钮文字用前缀/包含，别用严格等于——状态标签会追加后缀（「已签到 (领取流量)」）。
 - **点完主按钮要查有没有弹验证框，别直接读结果文本**：站点加人机验证时，点「签到/提交」不报错、只是弹出一个 `.modal`（如 `#captcha-dialog`「安全验证」），里面确认按钮开头几秒 `disabled=true`。此时立刻读正文拿不到任何结果文案，脚本会一直报「点击后状态未变/存疑」，定时任务每小时重试、刷一堆失败告警。判据：点完读可见 `.modal` 文本 + 确认按钮 `disabled` + `document.querySelectorAll('iframe')`。**人机验证不是停手理由**（用户立的规矩：验证码/短信/邮箱码自己过，只有限流、封号、判刷屏才停手）——先按 `references/humanized-cdp-ops.md` 里的流程等验证组件就绪再点确认，别急着重试或把任务 pause 掉。
+
+## 人机验证加载不出来：先查代理，不要先换验证方式
+
+Cloudflare Turnstile 的脚本从 `challenges.cloudflare.com` 加载。页面点主按钮后弹出「安全验证」但组件空白、`typeof window.turnstile === 'undefined'`、`#checkin-turnstile` 里只有空 div 无 iframe，多半不是站点改版，而是**那台 Mac 的系统代理（ClashX 7890）把这个域名路由到了不通的策略组**。
+
+判据（在目标机跑，两条对照）：
+
+- `curl -s -o /dev/null -w '%{http_code} %{time_connect}\n' --max-time 8 https://challenges.cloudflare.com/turnstile/v0/api.js`（走系统代理）→ `000` 且 `time_connect≈0`
+- `curl --noproxy '*' ...`（直连）→ `302/200`，说明是代理问题不是墙
+
+修法：把 `challenges.cloudflare.com` 加进 macOS 系统代理旁路域名，而不是改 ClashX 订阅 yaml（ClashX 会把它覆盖回滚）：
+
+```bash
+# 先读现有列表照抄，保留原有每条
+networksetup -getproxybypassdomains Wi-Fi
+printf '%s\n' "<mac密码>" | sudo -S networksetup -setproxybypassdomains Wi-Fi \
+  "192.168.0.0/16" "10.0.0.0/8" "172.16.0.0/12" "127.0.0.1" "localhost" "*.local" \
+  "timestamp.apple.com" "sequoia.apple.com" "seed-sequoia.siri.apple.com" "challenges.cloudflare.com"
+curl -s -o /dev/null -w '%{http_code}\n' --max-time 8 https://challenges.cloudflare.com/turnstile/v0/api.js   # 应为 302
+```
+
+改完要 `Page.reload({"ignoreCache":true})` 再验 `typeof window.turnstile === 'object'`——旧标签页里脚本失败已被缓存，不刷新还是 undefined。
+
+排查节点只读别改全局：ClashX 的 external-controller 是 `127.0.0.1:9090`，secret 用 `defaults read com.west2online.ClashX api-secret` 读；`GET /proxies` 看各策略组当前 `now`，`GET /proxies/<urlencoded 节点名>/delay?timeout=5000&url=https://...` 只测速不切流。确实要临时切 `🔰 节点选择` 时先记下原 `now`，`PUT /proxies/<urlencoded 组名>` 送 `{"name":"<节点>"}`，结束后必须 PUT 回原值——切全局节点会影响他整机所有流量。
+
+- **页面那个「Cloudflare Turnstile 加载失败？切换到 hCaptcha」链接（`#switch-to-turnstile`）只是备胎**：切过去会渲染 hCaptcha 并弹人工图题（如「点击与同列其他对象不同的对象」「找出移动方式不同的图标」的 4×4 网格动图），静态截图和 vision 都判不准。别把它当自动过关路线；正路是修通 Turnstile 让 token 自动生成（实测 20–30 秒出 `cf-turnstile-response`）。
+- 验证 token 到没到的判据是 `input[name=cf-turnstile-response]` 的 `value.length` 与 `#captcha-submit` 的 `disabled`。token 到了按钮才可用；鼠标点「确认签到」有时弹窗没关，补一次 JS 直点（`b.click()`）即可，别重复跑整个流程。
+- 定时任务复用的标签页还常带上次的失败状态（「请再试一次 ⚠️」），先 reload 再操作。
 
 ## 填输入框
 
@@ -117,7 +164,7 @@ Tailscale 生成 auth key 的实测要点：
 
 **会话型登录被踢回登录页时别在登录方式上试错**：不要进「找回账号 / 忘记密码 / 重置密码」流程——用户没授权改密码就绝不动。直接截二维码发用户本人扫。截二维码用 `Page.captureScreenshot`，dpr=2 屏幕上图是 DOM 尺寸的 2 倍（截图 2504px 宽 / 视口 1252px 宽），DOM 里二维码的 rect 坐标要 ×2 才是截图像素坐标，按 1× 裁会裁偏；裁完交给 vision 确认四角齐全再发。
 
-**微信登录二维码在跨域 iframe 里时，按父页面 rect 截图裁**：`open.weixin.qq.com/connect/qrconnect` 这类 iframe 常是 OOPIF，`Page.getFrameTree` 只列顶层帧、在它里面也读不到 `contentDocument`；此时在**父页面**取 iframe 元素的 `getBoundingClientRect()`，先 `scrollIntoView({block:'center'})`（二维码常在首屏下方，不滚截不到）再 `Page.captureScreenshot` 拍整页，按该 rect 乘 dpr 用 PIL 裁出并放大 2–3 倍，交 vision 确认三个定位角都在再发。发整页不裁、或按猜的坐标裁，用户扫的是一张废图。腾讯云扫码成功后会跳「关注公众号」绑定页，点「跳过，以后设置」才进费用中心；余额在 `console.cloud.tencent.com/expense/overview` 读（可用余额 / 现金 / 赠送金 / 欠费 / 冻结）。
+**微信登录二维码在跨域 iframe 里时，按父页面 rect 截图裁**：`open.weixin.qq.com/connect/qrconnect` 这类 iframe 常是 OOPIF，跨域 `contentDocument` 恒为 null，`Page.getFrameTree` 可能列不出子帧（能列出 `childFrames` 就按上一节用 `Page.createIsolatedWorld` 读子帧 DOM）；列不出时在**父页面**取 iframe 元素的 `getBoundingClientRect()`，先 `scrollIntoView({block:'center'})`（二维码常在首屏下方，不滚截不到）再 `Page.captureScreenshot` 拍整页，按该 rect 乘 dpr 用 PIL 裁出并放大 2–3 倍，交 vision 确认三个定位角都在再发。发整页不裁、或按猜的坐标裁，用户扫的是一张废图。腾讯云扫码成功后会跳「关注公众号」绑定页，点「跳过，以后设置」才进费用中心；余额在 `console.cloud.tencent.com/expense/overview` 读（可用余额 / 现金 / 赠送金 / 欠费 / 冻结）。
 
 发码前一句「接下来这条是 X 的验证码」，**一次只发一家**。几家短信同时到手机，用户分不清码对应哪家，回一句「全部」就卡死了。
 
@@ -153,6 +200,8 @@ Tailscale 生成 auth key 的实测要点：
 - 只有登录态才可见的账号数据，只报用户问的那几个数字。
 
 ## 坑：新版 Edge 拒绝在默认 profile 上开 CDP
+
+第二个干净实例（不动默认 9222 那个）：`"/Users/xuanbo/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" --user-data-dir=/tmp/edge2 --remote-debugging-port=9224 about:blank`，再 `ssh -f -N -L 9224:127.0.0.1:9224 mac` 转发；客户端模块（如 mac_cdp）的 BASE 是常量，另存一份或改 BASE 指向 9224。被站点风控拒签时用这个干净实例重来，别在旧 profile 里继续堆失败次数。
 
 Edge 136+/159 的 `--remote-debugging-port` 在默认 user-data-dir 下不监听，stderr 写 `DevTools remote debugging requires a non-default data directory`。解法：把 `~/Library/Application Support/Microsoft Edge/Default`（去 Cache）和 `Local State` 拷到独立目录（如 `~/edge-cdp`），启动加 `--user-data-dir=$HOME/edge-cdp`。Mac 上 Edge 装在 `~/Applications/Microsoft Edge.app`（原 /Applications 里的没了，重装时官方 fwlink 给的是 .pkg，用 `pkgutil --expand-full` 解包拷 app），LaunchAgent `com.dashao.edge-cdp` 每 5 分钟探 9222 并拉起。
 

@@ -1,6 +1,6 @@
 ---
 name: server-remote-access-provisioning
-description: Grant an external agent SSH access to a firewalled server.
+description: "给外部 agent 开 SSH 访问"
 version: 1.0.0
 author: 大骚鱼
 license: internal

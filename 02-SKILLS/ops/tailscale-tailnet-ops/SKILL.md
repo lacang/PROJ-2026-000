@@ -1,6 +1,6 @@
 ---
 name: tailscale-tailnet-ops
-description: Use when 要把设备接进 tailnet、开 Funnel 或排障.
+description: "tailnet 接入、Funnel 与排障"
 version: 1.0.0
 author: Hermes Agent
 license: MIT

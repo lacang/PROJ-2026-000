@@ -141,6 +141,9 @@ curl -sI -o /dev/null -w '%{redirect_url}' 'https://v.douyin.com/XXXX/'
 
 `sec_uid` 就在跳转 URL 的 `sec_uid=` 参数里，不用额外调用。**别因为短链打不开视频就回“链接无效”。**
 
+- **跳到 `www.iesdouyin.com/share/user/<sec_uid>?...` 时**：`sec_uid` 是 `/share/user/` 后面的路径段（不是查询串里的 `iid=`，那是另一个 id，拿错会参数错）。直接拿它调 `web/handler_user_profile_v4` + `web/fetch_user_post_videos` 两步，别绕。
+- **`social_fetch.py` 只认单条视频，主页短链会返回 `{"error":"未能解析","http":400}`**——这不是链接无效，是脚本只接了视频解析；按上面两步手调端点。
+
 **单条视频不必手动解析出 aweme_id 再调详情**——有直接吃短链的端点：
 
 ```

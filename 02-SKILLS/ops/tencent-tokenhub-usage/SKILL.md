@@ -1,7 +1,7 @@
 ---
 name: tencent-tokenhub-usage
 category: ops
-description: "Use when calling Tencent TokenHub (hy4/hunyuan) models."
+description: "调用腾讯 TokenHub 模型"
 version: 1.0.0
 license: MIT
 author: Hermes Agent

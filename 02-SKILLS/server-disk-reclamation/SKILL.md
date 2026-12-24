@@ -1,7 +1,7 @@
 ---
 name: server-disk-reclamation
 category: ops
-description: "Use when 服务器磁盘快满、要腾空间。先验云端备份再轮换、删缓存、root 走 SSH。"
+description: "服务器磁盘清理与空间回收"
 version: 1.0.0
 license: MIT
 author: Hermes Agent
@@ -30,8 +30,23 @@ metadata:
    - root 属主的备份（常见 `state.db` 备份 `root:root 600`）→ hermes 直接 `rm` 会 Permission denied，走 vault SSH root 删（路径见 `references/cloud-backup-verification.md`），删完验 `df`。确实无 root 路径才如实报。
 4. **验证**：再 `df -h` 取 Available，报「从 X → Y，线是 Z，差多少」。每步删之前用 `echo DEL <路径>` 列清单，误删的根源是不看清单。
 
+## 空间「突然少了一截」时：先按时间找新增，再按大目录下钻
+
+`du` 只给存量；用户吼「怎么只剩 30G」时，十有八九是最近某天一次性下了一堆东西，先按 mtime 找出来：
+
+```bash
+find /opt/data -xdev -type f -size +100M -newermt '2026-12-18' -printf '%TY-%Tm-%Td %TH:%TM %s %p\n' 2>/dev/null | sort -k3 -rn | head -25
+```
+
+- 结果里若是**模型权重目录 + 试验 venv**（一次下载 6–10G 很常见）：先 `pgrep -af <名字>` 与 grep 配置/技能里有没有引用，确认没在跑；不管确认结果如何都**列出来问用户删不删**，不自己删——重新下载代价远大于缓存，且可能是他刚定的音色/方案。
+- **宿主机也要看**：`ssh root@<host> 'du -xh --max-depth=1 /home /var /root | sort -rh | head -15; docker system df'`。Docker 未用镜像一轮 `docker image prune -af` 常能回收 4–5G，删完核对宿主 `df -h /`（容器里 `df /opt/data` 也会跟着涨，因为是同一块盘）。
+- **同机其他用户的目录不是我的**（如 `/home/<别人>/*-build`，一人就 12G）：只列出来报给用户，不删也不劝，让他找那边的人。
+- **数据库快照会顶掉大块**：`state.db` 已 ~1.9G，`watchdog_backups` 按 `MAX_BACKUPS=3` 常留 3 份(5.5G)＋`state_backups` 在线一份(1.9G)＝7G 量级。腾空间时先删旧的两三份（root 属主走宿主 SSH），别去改 `MAX_BACKUPS` 或删最新那份。
+- **报数分两段**：先把自己清掉的安全项（缓存/旧备份/未用镜像）清完并报「X → Y G」；再把要拍板的大件每条一行（大小＋是什么＋删了会怎样）挑 2–3 条问，别把清单甩一屏。
+
 ## pitfall
 
+- **自动巡检没响不代表盘不紧**：`/opt/data/scripts/hre_disk_guard.py` 的阈值是 85% WARN（只告警）、90% CRIT（只把 watchdog 快照剪到留 1 份）、95% PANIC。盘在 80%~84% 时它一直静默，用户却可能已经觉得只到 30G 了；回话时同时给 Available 和占用率两个数，别拿「巡检没报」当证据。
 - **删前先 `stat -c '%U:%G %a' <路径>` 看属主**：hermes 是 uid 999、无 sudo，`root:root 600` 的备份直接 `rm` 必报 Permission denied。先查有没有 vault SSH root（`ssh -i <SSH私钥路径> root@<host> 'rm -f ...'`，容器内 `/opt/data` 对应宿主机 `/opt/hermes-agent/data`），有就删掉并用 `df` 验证生效；只有确实无任何 root 路径时才如实报，不要把它算进已腾空间，也不要为凑线去动用户数据。
 - **腾空达标要靠轮换，不靠一次性删到见底**：备份留几份是可恢复性的底线，删光最新份省下的空间远不值一次无法恢复。到不了线就明确差多少、卡在哪，交给用户拍板。
 - **备份轮换策略要写进备份脚本，别每次手动盘**：手动记「每类留 N 份」每次都要重新翻目录，迟早漏。在生成备份的脚本里直接加保留 N 份的清理，让它自剪。
@@ -51,6 +66,7 @@ metadata:
 用户说「买了块 N G 的云硬盘」时，先只读核对 `lsblk` / `df -hT` / `blkid`，再动 fstab。
 
 - **云平台自动写入 `/etc/fstab` 的挂载点常是相对路径**（如 `data/disk`），重启后 cwd 不对就挂不上。改前 `cp /etc/fstab /etc/fstab.bak-$(date +%Y%m%d%H%M%S)`；改成绝对路径并加 `nofail`：`UUID=<uuid> /root/data/disk ext4 defaults,nofail 0 2`。UUID 用 `blkid <设备>` 取，别写设备名（`/dev/vdb` 重启可能漂）。原文件里可能同时留着云平台那条，改完用 Python 把重复条目删干净，再 `umount <挂载点> && mount -a` 验证挂回来了（`df -h` 复核），别只 `mount -a`。
+- **`nofail` 的代价是静默回落**：若挂载点是业务写盘目标（照片暂存、数据目录），盘没挂上时 `nofail` 会让进程默默写进系统盘的同名空目录。要 fail-closed：空目录权限置 `000`（或 `chattr +i`），由挂载成功后的 systemd unit 恢复可写，并加 `RequiresMountsFor=`；判定挂没挂用 `findmnt -T <路径> -o SOURCE,UUID` 看是不是那块盘，不信「目录存在」，也不信 `ls` 有内容。
 - **标称容量对不了账时按三层拆**：`blockdev --getsize64 <设备>`（厂商标称字节，200G = 214,748,364,800）→ `dumpe2fs -h <设备>`（Block count × Block size 与 inode 数算出元数据，常见 3~4G）→ `df -h`（总量已扣元数据）。差额里最大的一项往往是 ext4 默认 5% 保留块（看 `Reserved block count`）。
 - **保留块按用途调，不是越大越好**：单用户、只给 root 用的数据盘直接 `tune2fs -m 1 <设备>`，在线生效、不动数据，`df -h` 立刻能多出约 8G（200G 盘）；`dumpe2fs -h` 复核 `Reserved block count` 变了算数。降到 0 不留 fsck/碎片缓冲，最低 1%。
 - **新盘挂在宿主机，Docker 容器里看不见**：docker 的 bind 是 private 传播，宿主机上后加的 `mount --bind`（甚至往 `/opt/hermes-agent/data` 下建的挂载）不会传进正在跑的容器——宿主机 `df`/`findmnt` 一切正常，容器里 `df -h /opt/data/<新目录>` 还是老盘。判据只有一条：**在容器里 `df` 看到新容量才算通**。
