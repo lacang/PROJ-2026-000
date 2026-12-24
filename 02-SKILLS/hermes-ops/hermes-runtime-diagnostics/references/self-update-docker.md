@@ -18,7 +18,7 @@ curl -s "https://api.github.com/repos/NousResearch/hermes-agent/releases?per_pag
 curl -s "https://hub.docker.com/v2/repositories/nousresearch/hermes-agent/tags?page_size=25" | python3 -c "import sys,json;[print(t['name'], t.get('last_updated'), t['digest'][:20]) for t in json.load(sys.stdin)['results']]"
 ```
 
-- Docker Hub 上该仓库的有效 tag 是 `latest` / `main` / `canary`（+ canary 日期 tag），没有 `vX.Y.Z` 形式的 tag；版本号写在 release notes 里。要稳定就跟 `latest`，要最新跟 `main`。
+- Docker Hub 上该仓库同时发 `latest` / `main` / `canary`（+ canary 日期 tag）和明确的 `vX.Y.Z` 版本 tag（如 v1.0.7 / v1.0.8 / v1.1.0；`latest` 常与最新 `vX.Y.Z` 同 digest）。compose 里 pin `vX.Y.Z`，回滚可审计；查 tag 用上面那条 hub API。
 - 汇报口径：目前版本号+日期、上游最新版本号+日期、中间跨了几个大版本、升级方式（拉镜像+重建）、预计停机窗口、风险点（平台适配器迁成插件、config schema 迁移），说一句「没实测」比说「应该没问题」好。
 
 ## 1. 摸清宿主机拓扑（从容器内通过 SSH 到宿主机）
@@ -90,6 +90,7 @@ skopeo copy --override-os linux --override-arch amd64 --retry-times 3 \
   docker-archive:/root/hermes-new.tar:nousresearch/hermes-agent:<新tag>
 ```
 
+- 宿主机能直连镜像源时最省事：`docker pull mirror.ccs.tencentyun.com/nousresearch/hermes-agent:vX.Y.Z && docker tag mirror.ccs.tencentyun.com/nousresearch/hermes-agent:vX.Y.Z nousresearch/hermes-agent:vX.Y.Z`，不用 skopeo、daemon 也不用配代理。skopeo 那条留给 daemon 拉不动或要离线 tar 的场合。
 - 拉取中判断“是不是卡住”：`pgrep -f 'skopeo copy'` 在、tar 文件在长、`docker load` 还没轮到，就是正常；一次 `unexpected EOF` 后整条要重拉（不能续传）。
 - 换源、重启拉取前先确认旧的 skopeo 已死，别两个写同一个 tar。
 
@@ -149,9 +150,13 @@ cp "$LOG" /opt/hermes-agent/data/cache/scratch/update_result.log   # bind mount 
 - 旧镜像 id 在你重建后变成 dangling，**在确认新版本稳定之前不要执行任何 `docker image prune`**；回滚就靠它。
 - `docker compose up -d` 会按 compose 文件重建容器，容器名/端口/卷/环境变量都来自文件——重建前先确认 compose 单元本身的参数与当前运行容器一致（`docker inspect` 里的 Mounts / PortBindings / Env 可以逐项对）。
 
-## 6. 重启后谁去报结果：一次性 cron
+## 6. 重启后谁去报结果：一次性 cron 或宿主机脚本直发
 
-本回合随容器一起死了，没人会主动发消息。重建**之前**先建一条一次性 cron：
+本回合随容器一起死了，没人会主动发消息。两个做法任选：
+
+**做法 A（更简单）：宿主机脚本验证完直接 `hermes send`。** `docker exec hermes-gateway /opt/hermes/bin/hermes send -t weixin "更新完成：vA → vB，容器已重建，版本核对通过"` —— `hermes send` 不需要网关在线，重建后容器起来就能发。验证失败就自动回滚（`cp` 备份的 compose → `up -d`）再发失败消息。
+
+**做法 B：一次性 cron。**
 
 - `cronjob_manage(action=create, schedule='in 12m', deliver='origin', repeat=1)`
 - prompt 自包含：读 `/opt/data/cache/scratch/update_result.log`，结尾没有 `UPDATE_SCRIPT_DONE` 就用 `sleep 30` 重读（最多等 8 分钟）；确认 `docker exec hermes-gateway /opt/hermes/bin/hermes --version` 版本号正确、容器在跑、网关日志无致命报错；用一两句白话报「升到几号版本、通没通、有没有报错」。

@@ -43,6 +43,20 @@ topic: 不花 TikHub 费用，从用户自己的登录态页面读全一条抖�
 - 台账用一张小表按「包 / 版本 / 仓库 / 星 / 周下载 / 许可」落四人一组的插件，最省字也最好核。
 - **先说清插件是给哪个运行时用的。** 视频讲 DSH（DeepSeek Harness）插件时，我们的底座是 Hermes，这类插件装不到 Hermes 上；回复第一句就点明「这是 DSH 的，不是我们这套」，再给四个的功能和核到的数字，最后问要不要在跑 DSH 的那台装一个——别写成「我们也能装」。
 
+## 本机 ASR 跑不了时：裁底部字幕带拼图读全片
+
+口播类视频（字幕全程在屏、无章节要点）要拿全文，ASR 是首选；但 `import torch` 失败、本机没有 funasr 时不要卡住，字幕带拼图一样能读全，且比整帧拼图更稳：
+
+```bash
+ffmpeg -v error -y -i v.mp4 -vf 'fps=1/2.2,crop=iw:ih*0.22:0:ih*0.70,scale=460:-1,tile=4x4' st%02d.jpg
+```
+
+- 先只出 1 张（`-frames:v 1`）送 vision 验字幕清晰且没裁歪，再放全量；4 分半视频出 8 张、每张 16 条字幕，逐张让 vision「逐行从左到右、从上到下照抄每格字幕，空的写（空）」。
+- 裁切位置要按实际分辨率调：720×960（3:4）的视频底部字幕在 `ih*0.70` 起、高 `0.22*ih` 这一带；9:16 竖屏先抽一帧看字幕在哪再定 y 偏移，别照抄常量。
+- 裁带拼图比整帧拼图小得多、字更大，整帧 4x4/480px 超时的素材，裁带 4x4/460px 通常一次就过；同一素材连续两次 vision 超时就停手换法，别切更小图耗轮次。
+- 字幕是按句切的，2.2 秒一帧会有重复帧、偶有空格，按时间顺序去重再顺成通稿；口播里被截半句的地方用相邻两帧拼。
+- 跑后台 ASR 后**先 tail 一眼日志**（`tail -3 asr.log`）再等输出文件：`ModuleNotFoundError` 这类会在几秒内出现在日志里，不看日志就会白等几分钟还当它在跑。
+
 ## 步骤（顺序固定）
 
 1. **解析短链**：`new_tab('https://v.douyin.com/xxx/')` → `wait_for_load()` → `js('location.href')`。
@@ -64,7 +78,8 @@ topic: 不花 TikHub 费用，从用户自己的登录态页面读全一条抖�
    - 抽帧识别文字时把图切小：`ffmpeg -v error -y -i in.mp4 -vf 'fps=1/6,scale=480:-1' -q:v 5 f_%02d.jpg` 逐张送 `vision_analyze`；大尺寸拼图（tile 5x4 之类）容易在 vision 超时。
    - 要限定取几帧就用 `-frames:v N`，不要写 `-vsync 0`（新版 ffmpeg 已移除该参数，报 `Unrecognized option 'vsync'` 直接退出）。
    - 登录态浏览器在 Mac、ffmpeg 常在容器：按 `Mac 上 curl 下载 mp4 → scp 回容器 → 容器 ffmpeg 抽帧` 走，别在 Mac 上找 ffmpeg。容器直接 `curl` douyinvod 直链（带 Referer + 桌面 UA）实测也下得动，下不动再挂 `-x http://127.0.0.1:7890`。
-   - 要一眼扫全片找线索，直接对源视频用 tile 滤镜出一张联络图，省掉先切帧再拼接：`ffmpeg -v error -y -i in.mp4 -vf 'fps=1/4,scale=540:-1,tile=2x4' -frames:v 1 grid.jpg`；2x4 是 vision 能读全的上限，别再放大。**vision 超时就把同一份素材重切成 2x2、单帧 420px 的两张**（`-vf 'fps=1/4,scale=420:-1,tile=2x2' -frames:v 2 g%02d.jpg`），别重试原来那张大图；分两张读全 8 格比一张 2x4 稳。
+   - 要一眼扫全片找线索，直接对源视频用 tile 滤镜出一张联络图，省掉先切帧再拼接：`ffmpeg -v error -y -i in.mp4 -vf 'fps=1/4,scale=540:-1,tile=2x4' -frames:v 1 grid.jpg`；2x4 是 vision 能读全的上限，别再放大。**vision 超时就把同一份素材重切成 2x2、单帧 420px 的两张**（`-vf 'fps=1/4,scale=420:-1,tile=2x2' -frames:v 2 g%02d.jpg`），别重试原来那张大图；分两张读全 8 格比一张 2x4 稳。**重切后的 2x2 仍超时（同一素材连续两次超时）就停掉 vision，改走转写**，别在拼图上再切更小图耗轮次。
+   - **用户问的是「他讲了什么、有哪些方向」而不是「画面里是哪个工具」时，直接走转写，跳过抽帧。** 联络图只回答屏幕上的字，口播的论证结构和方向清单只在音频里；3 分钟视频（playwm 直链 `-A '<iPhone UA>' -e 'https://www.douyin.com/' -m 180` 一次能下全约 37 MB，`ffprobe` 验时长）。转写别临场写脚本：`sed 's/hotword=.*/hotword="<该领域专名> …")/' /opt/data/scripts/asr_funasr.py > asr_<名>.py` 换掉原文件里写死的带货 hotword，再 `(nohup python3 asr_<名>.py v.mp4 out.txt 200 > asr.log 2>&1 &)` 放后台（execute_code 的 `terminal()` 没有 background 参数，子 shell 的 `nohup &` 是唯一能起后台的写法），进度看日志与输出文件是否生成。
    - 联络图上某个小字（如角落的仓库标签）看着像地址但核 404，先回原始帧高分辨率复核：`ffmpeg -v error -y -i in.mp4 -vf "select='between(t,26,32)',scale=1080:-1" -frames:v 4 hi_%02d.jpg` 再送 vision。低分辨率拼图的小字很容易被读成根本不存在的地址，没在第二张高清帧里出现就别写进台账。
 5. **短视频默认不做逐字稿，但用户明确要求时立刻做**：默认读到要点就停，别主动上 FunASR（用户说过发的短视频一般不需要）。但用户明确说「下载下来转文字」时照做，不要拿默认规则挡明确指令。
    - **关键：页面章节要点（innerText 摘要）会漏核心内容。** 实测一条搞笑口播，摘要只给「许愿暴富」大意，完整转写才露出硬期限、奖惩条款、反测试这些真正值钱的结构。用户要文字时，摘要不可当完整内容交差——摘要是索引，不是全文。

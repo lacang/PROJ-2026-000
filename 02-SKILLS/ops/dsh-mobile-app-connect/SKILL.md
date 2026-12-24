@@ -37,8 +37,20 @@ metadata:
    - 面板的按钮是 `span.dsh-mobile-control__trigger-label`（侧栏入口），点了弹层；弹层内容在某些状态下不在 `document.body.innerText` 里，别因为 innerText 没看到就以为没打开。
    - Android 侧面板有内置 App 下载；iPhone 走 Safari 打开同一地址。
 
-### 想用 Tailscale 把 DSH 电脑版开给手机（走 origin 通道，别直指 3443）
-- 桌面版局域网网关（`~/.dsh/mobile-access/setup.json`）只绑**局域网网卡 IP**（如 `192.168.x.x:3443`），证书 SAN 也只给 LAN IP；手机不在同 WiFi 就进不去。
+### 手机装了 Tailscale：把局域网网关 rebind 到 tailnet 网卡（最省事，优先试这条）
+- 桌面版「移动访问」的监听网卡写在 `~/.dsh/mobile-access/setup.json` 的 `networkInterface`（如 `en0`），值只能是 OS 网卡名。插件 `availableLanNetworks` 把 100.64.0.0/10 也算合法私有段，所以 Tailscale 的 `utunN`（100.x.y.z）本身就是候选项，不用换 origin/Funnel 通道。
+- 在 CDP 页面上下文（`dsh-app://app`）里：先 `GET /api/mobile-access/lan/networks` 看候选（返回 `currentInterface`、`networks[{name,address,cidr}]`，确认 tailscale 接口名），再：
+  ```js
+  fetch('/api/mobile-access/lan/rebind',{method:'POST',headers:{'content-type':'application/json','x-dsh-mobile-desktop-admin':'dsh-app://app'},body:JSON.stringify({networkInterface:'utun8'})})
+  ```
+  头不对一律 403 `forbidden`（带 `x-dsh-mobile-web-admin` 也是 403，dsh-app 页面只认 desktop-admin 头）。成功返 `{origin:"https://100.x.y.z:3443", previousOrigin, restartRequired:false, disconnected:true, ready:true}`，不用重启 App。
+- 验证：Mac 上 `lsof -nP -iTCP:3443 -sTCP:LISTEN` 绑在 100.x 地址；从 tailnet 内另一台（如服务器）`/dev/tcp/100.x.y.z/3443` 通、`curl -sk https://100.x.y.z:3443/` 返 403（未配对=正常，配对后是 401）。
+- 副作用要一起告诉用户：原 LAN 地址:3443 不再监听（手机不开 Tailscale 进不去）、证书重签、旧配对链接失效要重新配对一次；DSH 本体和其他服务不受影响。rebind 后 UI 会直接弹新配对码（`disconnected:true`），窗口 2 分钟，等手机准备好再开窗。
+- 坑：Tailscale 的 `utunN` 编号重启后可能变，DSH 会报 networkAddressChanged 并在「移动访问」面板要求重选网络；每次重连前先 `GET /lan/networks` 确认当前接口名，别写死 utun8。
+- 判「Mac 有没有公网 IP」：家宽出口是运营商共享 NAT，Mac 只拿 192.168.x.x + 公网 IPv6，外面连不进来（从服务器回测 3443/7890 全不通）；`curl ifconfig.me` 会走 Mac 上的 ClashX（7890）拿到代理出口 IP，测真实出口要 `curl --noproxy "*"`。
+
+### 手机不在 tailnet / 要公网进：走 origin 通道（别直指 3443）
+- 桌面版局域网网关（`~/.dsh/mobile-access/setup.json`）只绑**单个网卡 IP**（默认 LAN 网卡，如 `192.168.x.x:3443`；换网卡见上一节 rebind），证书 SAN 也只给那个 IP；手机不在同 WiFi 也不在 tailnet 就进不去。
 - **不要把 Funnel 直接反代到 LAN 网关**：网关按 `RequestTrustPolicy.acceptsHost` 校验 Host，只认 setup.json 算出的那个 LAN authority，从 ts.net 域名进来一律 `403 {"error":"forbidden"}`。managed/LAN 网关里加 `additionalAuthorities` 也只允许 loopback 主机名，加不进 ts.net 域名——换成 `origin` 通道（自有反代模式），让 ts.net 域名本身就是 authority。
 - origin 通道做法（管理 API `127.0.0.1:49203` 对 curl 返 `401 unauthorized`，UI 面板也常点不动，直接改文件最省事；改前把要动的文件各备份 `.bak-<时间>`）：
   1. `~/.dsh/mobile-access/remote/provider.json` → `{"version":1,"provider":"origin"}`
@@ -216,4 +228,7 @@ curl -s http://127.0.0.1:9223/json | python3 -c 'import json,sys;print(json.load
 远程配对只是把手机接进来了；要让服务器 DSH 与本机 DSH 互相派活、回收结果，走另一套（任务台账 + bridge，含两端 `dsh headless` 无头执行路径），见 `dsh-cross-host-bridge`。
 
 ## 维护
+- **断线先查广播地址**：手机 App 连不上先看服务端广播出去的是不是内网地址（172.17.0.2:3082 这类）；插件升级会把「广播公网地址」的本地补丁冲掉，App 一重连就被导回内网。重打补丁、重启后确认广播值是公网入口，再让用户重填地址。用户报断线时不许开口先否定「不是掉线」。
+- **改监听地址（如换到 Tailscale IP）前先给影响清单**：谁还能连、谁失效（局域网直连停、旧配对链接全部作废）、哪项随重启会变（utun 网卡名）；改完必须实测公网/tailnet 入口并给回滚。影响清单不能等主人问才算。
+- **配对链接 2 分钟有效**，手上一过期就重新生成即可；取码不许为它重启主人的桌面 DSH App（先找命令行生成或读本地状态文件的取法，实在只能重启就先说明代价再问）。
 - 后台 `dsh web` 可能留多个进程 / 迟到日志（输出旧地址 3080/3081/3082）；只要公网入口 200 + 大肥鱼能回话就是好的，别反复重启。

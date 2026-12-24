@@ -132,6 +132,11 @@ PDF 走 Markdown → HTML → Chrome `Page.printToPDF` 这条路（`/opt/data/sc
 
 用户把要求升级成「一个脚本、任何服务器、跑一下就重建」时，交付物从「多文件救援包 + 手工步骤」改成**单个自包含 .sh**：密钥、登录态、下载器 base64 内嵌，运行时从脚本自身解出——手机网盘下这一个文件就能在任何机器跑，不依赖新机器有代码托管平台凭据。投递走双渠道（私有仓库正本 + 网盘单文件便利副本），并如实说明便利副本把密文和钥匙放进了同一网盘账号、只是不同目录，牺牲了一部分「两个 provider 分开放」的属性。脚本内置 `--verify` 自检模式（下载 + 解密 + 列关键文件，不铺回不起服务），作为可重复的演练入口。单文件构造、分目录存放的坑、自检做法见 `references/one-click-restore-kit.md`。
 
+## 5.6 自建服务路径速查（太医 / 天枢 Nexus）
+
+- **太医 AIOps**：容器工作副本 `/opt/data/projects/taiyi`（DSH 可写，git 仓），`scripts/deploy.sh` 同步到宿主机 `/opt/taiyi`（root 只读运行），数据 `/opt/taiyi-data`，systemd 单元/timer 在宿主机（不是容器）。timer 惯例是「每天定点门控 + 内部按周期判断」（如每天 09:45 门控、每 3 天跑一次，`TAIYI_FORCE_*` 环境变量手动强制）。v1.3.0 起含 `taiyi-efficiency` 内耗健康检查，报告落 `/opt/taiyi-data/reports/efficiency/latest.md`。新增模块要进 jobs/CLI/config/deploy/rollback 与 tests 五处，再 `deploy.sh` 部署。
+- **天枢 Nexus**：仓库 `/opt/data/nexus`（`prototype/server.py` 起服务，监听 3095），私有源在 `releases/source.json`、经 `https://<服务器IP>:8082/nexus/releases/` 提供；发布用 `scripts/publish_ipa.sh`，回滚用 `--rollback`。TTS 凭据放 `prototype/.state/tts.env`（600，`.state/` 已 gitignore），由 `run.sh` 启动时载入；豆包 TTS 走 `seed-tts-3.0`（`doubao-seed-tts-3.0`，音色 `multi_female_tuanzi_v3_uranus_bigtts`），`seed-tts-1.0/2.0` 在该账号未开通，探到 403 `45000030` 别误判为 key 错。
+
 ## 坑
 
 - **打包/上传逻辑不要内联进 shell 命令。** 多行 python 塞在 `python3 -c` 或 ssh 双引号里，一处转义就 exit 1，而且报错看不出是哪一层。落成 `/opt/data/scripts/*.py` 再调用，可重跑、可单测、出错有栈。

@@ -1,7 +1,7 @@
 ---
 name: dsh-plugin-management
-description: "DSH 插件安装、卸载与多端同步"
-version: 1.0.0
+description: "DSH 插件安装、卸载、多端同步与 Super-agent 派活"
+version: 1.1.0
 license: MIT
 author: Hermes Agent
 metadata:
@@ -13,7 +13,7 @@ metadata:
 # DSH 插件管理（多端安装 / 卸载 / 升级）
 
 ## When to Use
-用户要把某个 DSH 插件装到「每一个 DSH」/ 指定某台 DSH 上、卸载、升级，或排查「装了没反应」。
+用户要把某个 DSH 插件装到「每一个 DSH」/ 指定某台 DSH 上、卸载、升级，排查「装了没反应」，或要把一条任务交给 DSH 的 Super-agent（脚本派活，见下文）。
 
 ## 实例盘点（这台环境）
 - 服务器容器（DSH 0.2.2-rc.5）：`DSH_HOME=<本机凭据文件>`，profiles：`web`（`dsh web` 3080 在跑，主目标）、`headless`（微信 `/dsh`）、`acp`、`sdk`、`sdk-minimal`、`c152-feiyu-lab`（dsh-feiyu 网关，无 web UI）。
@@ -47,3 +47,23 @@ cd ~/.dsh/profiles/desktop && "/Applications/DeepSeek Harness.app/Contents/Resou
 
 ## 常见插件
 - `github:TianzeLuo/dsh-super-agent`（Super-agent 超级智能体，0.19.0）：Router/Worker 两层代理 + 任务看板，要求 DSH >= 0.2.1、Node >= 22.5，web profile 类可用；重启后左栏出现 **Super-agent**。
+
+## 把任务交给 Super-agent（脚本派活，不用点 Web 面板）
+
+用户说「把这条任务交给 DSH 上的 super agent 去做」时，走 DSH web 的 HTTP API 最快，全部在容器内完成（DSH web 监听 `127.0.0.1:3080`）。
+
+1. 拿 cookie：token 在 `/opt/data/cache/dsh-web.log` 的 `dsh web: http://172.17.0.2:3080/?token=...` 那行（每次重启换新值）。
+   ```bash
+   TOK=$(grep -o 'token=[A-Za-z0-9_-]*' /opt/data/cache/dsh-web.log | tail -1 | cut -d= -f2)
+   curl -s -c cj.txt -o /dev/null "http://127.0.0.1:3080/?token=$TOK"   # 303 + Set-Cookie
+   curl -s -b cj.txt http://127.0.0.1:3080/api/super-agent/ui/state     # 200；active:false, router:null = 还没建 Router 会话
+   ```
+2. 建/取 Router 会话：`POST /api/super-agent/ui/ensure`，body `{"instance_id":"default"}`（实例 id 见 `/opt/data/home/.local/share/dsh-super-agent/workspace/.dsh/instances.json`）。回包里的 `sessionId` 就是 Router 会话，`dataDir` 在 `<workspace>/.dsh/super-agent`。幂等，重复调返回同一个会话。
+3. 发任务：走 mobile-remote 桥的 `POST /m/api/send`，头 `x-mobile-token: $(cat <本机凭据文件>/mobile-remote/auth-token)`，body `{"sessionId":"session-...","text":"<整段任务>"}` → 200 `{"ok":true,"mode":"followup"}`。上万字直接塞 JSON，别截断。
+4. 确认在跑：`GET /api/super-agent/status`（带 cookie）看 `snapshot.router.status`（running/idle）与 `snapshot.counts.tasks`（`working>0` 即已派 Worker）；`GET /api/super-agent/ui/activity?limit=10` 看任务列表。
+
+坑：
+- `/api/super-agent/*` 要 cookie（`?token=` 登录后拿），`/m/api/*` 要 `x-mobile-token` 头；两者不能混。
+- `/m/api/send` 用 GET 会 405，必须 POST JSON。
+- Router 收到消息后自己分批派 Worker（第一轮可能几个 working 加一个 failed，failed 是它的重试，不用干预）；任务看板在 DSH web 的 Super-agent 面板里，用户能直接看到。
+- 别用 `/api/super-agent/ingest`（那是外部 im/github 事件入站）来派活；人直接下任务用上面的 session 消息。
