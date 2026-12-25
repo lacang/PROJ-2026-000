@@ -83,7 +83,11 @@ for ln in lines[-80:]:
 - **列「现在到底有几条线在跑」**：`ps` 里只会有独立的 `dsh headless`；从 DSH App/Web 起的会话跑在 `dsh web` 进程里、`ps` 看不见，要靠 `ls -lt <本机凭据文件>/sessions/*/` 看最新目录的 mtime 是否在走（用户自己起的会话 cwd 常是 `/`，slug 是 `--root--`）。标题索引在 `<本机凭据文件>/mobile-remote/session-titles.json`，但最终要以会话首条 `user/message` 原文为准。发现两条在干同一件事（尤其用户自己开了一队时），停自己那条、留用户的，并核对它任务书里的项目号/仓库是否写错。
 - 用户说「我今天拿蜂群跑了一个，现在应该也在跑吧」——先查最新会话的末事件与 mtime 再答，不要把「应该」当事实；跑完了就说跑完以及结论（哪一步收尾、多少门禁绿）。
 - **用户说「我刚发给 DSH 那条，好像截断了」**：找那次派单的会话（mtime 最近的几个里，首条 `user/message` 是口语长句的那个），把 `data.content` 拼出全文，报字数和结尾。语音转写会把词拆错（Cardputer 写成 Carpaccio、审计写成「审。G」），**错词不等于截断**；全文在、结尾有收束就不算截，如实说「收到全文，只是转写错词」。
-- 没 `zstd` 命令行、python 也没 `zstandard` 时，Node（v26）也自带：`require('zlib').zstdDecompressSync(fs.readFileSync(p)).toString('utf8')`，一行解压。
+- 没 `zstd` 命令行、python 也没 `zstandard` 时，Node（v26）也自带：`require('zlib').zstdDecompressSync(fs.readFileSync(p)).toString('utf8')`，一行解压。**先别急着 `pip install zstandard`**：容器里 `pip` 与 `python3` 常是两个解释器（`pip -V` 指 tools 下的 3.14，`python3` 是 `/opt/hermes/.venv/bin/python3`），装完 import 仍报 ModuleNotFoundError；直接用 node 一行最省事。
+- **别去 curl `http://127.0.0.1:3080/api/sessions/<id>` 看进度**：`dsh web` 未带 token 一律 `401 unauthorized`，token 在 mobile-remote 里另存；读会话文件更快更全。
+- 事件 `time` 是毫秒 epoch：`date -d @$((t/1000)) '+%F %T'` 对上当前时间。末条 `turn/end` 就在几十秒前 = 它刚正常收工、现在空闲等人发话（不是在跑，也不是卡住）；要它接着干就写一段「继续、别停、验收标准」文件，续同一条会话，别另开新会话。
+  - **续话通道分两种，别用错**：`--opt-data--` 这类 `dsh headless` 会话用 `bash /opt/data/scripts/dsh_bridge.sh "$(cat 文件)" <session-id>` 配 `terminal(background=true, notify_on_complete=true)`；**Super-agent 的 router/worker 会话（slug `--opt-data-home-.local-share-dsh-super-agent-workspace--`）不能用它**——`dsh headless --session-id` 会报 `runs under agent preset "standard", which the one-shot runner does not compose`，退出码仍 0、stdout 为空，看上去像「派出去了」其实没送。这类会话一律 `POST http://127.0.0.1:3080/m/api/send`，头 `x-mobile-token: $(cat <本机凭据文件>/mobile-remote/auth-token)`，body `{"sessionId":"...","text":"..."}`（细节见 `dsh-plugin-management` 的「把任务交给 Super-agent」）。
+- **Super-agent 派活的进度怎么读**：带 cookie（`/?token=`）`GET /api/super-agent/status`，看 `snapshot.tasks[]` 里 `status=="working"` 的 title 和 `workerSessionId`，再去 `<本机凭据文件>/sessions/<slug>/<workerSessionId>/session.v4.jsonl.zstd` 用上面的 node 一行解末尾 `assistant/message` / `step/start` 看它此刻做到哪步；两个 worker 的 session 文件 mtime 都在最近一两分钟内就是真在跑。`snapshot.router.status=="idle"` 只表示路由器没在派，不代表活停了，`counts.tasks.working>0` 才是还在干。
 - **看哪些会话是语音来的**：多个会话 mtime 相近、首条 `user/message` 是同一段口语长句，就是那次派单的多个子会话/重试；别把重复派单当成任务又跑了一遍。
 
 ## 评估长期任务「靠不靠谱」：看产物账，不看它的话

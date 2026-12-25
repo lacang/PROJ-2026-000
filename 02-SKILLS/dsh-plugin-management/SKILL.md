@@ -13,7 +13,7 @@ metadata:
 # DSH 插件管理（多端安装 / 卸载 / 升级）
 
 ## When to Use
-用户要把某个 DSH 插件装到「每一个 DSH」/ 指定某台 DSH 上、卸载、升级，排查「装了没反应」，或要把一条任务交给 DSH 的 Super-agent（脚本派活，见下文）。
+用户要把某个 DSH 插件装到「每一个 DSH」/ 指定某台 DSH 上、卸载、升级，排查「装了没反应」，或要把一条任务交给 DSH 的 Super-agent（脚本派活，见下文），或要查服务器/Mac 两端 Super-agent 的进度与成果。
 
 ## 实例盘点（这台环境）
 - 服务器容器（DSH 0.2.2-rc.5）：`DSH_HOME=<本机凭据文件>`，profiles：`web`（`dsh web` 3080 在跑，主目标）、`headless`（微信 `/dsh`）、`acp`、`sdk`、`sdk-minimal`、`c152-feiyu-lab`（dsh-feiyu 网关，无 web UI）。
@@ -50,7 +50,7 @@ cd ~/.dsh/profiles/desktop && "/Applications/DeepSeek Harness.app/Contents/Resou
 
 ## 把任务交给 Super-agent（脚本派活，不用点 Web 面板）
 
-用户说「把这条任务交给 DSH 上的 super agent 去做」时，走 DSH web 的 HTTP API 最快，全部在容器内完成（DSH web 监听 `127.0.0.1:3080`）。
+用户说「把这条任务交给 DSH 上的 super agent 去做」时，走 DSH web 的 HTTP API 最快，全部在容器内完成（DSH web 监听 `127.0.0.1:3080`）。查进度见文末「查 Super-agent 进度」。
 
 1. 拿 cookie：token 在 `/opt/data/cache/dsh-web.log` 的 `dsh web: http://172.17.0.2:3080/?token=...` 那行（每次重启换新值）。
    ```bash
@@ -64,6 +64,27 @@ cd ~/.dsh/profiles/desktop && "/Applications/DeepSeek Harness.app/Contents/Resou
 
 坑：
 - `/api/super-agent/*` 要 cookie（`?token=` 登录后拿），`/m/api/*` 要 `x-mobile-token` 头；两者不能混。
+- **别用 `dsh_bridge.sh` / `dsh headless --session-id` 去催或续 Super-agent 的 router 会话**：它会报 `runs under agent preset "standard", which the one-shot runner does not compose`，退出码 0、输出空，像派出去了其实没送。续 Super-agent 会话一律走上面的 `POST /m/api/send`。
+- 想看 Router/Worker 此刻真在干什么：`GET /api/super-agent/status` 找 `snapshot.tasks[]` 中 `status=="working"` 的 `workerSessionId`，解 `<本机凭据文件>/sessions/--opt-data-home-.local-share-dsh-super-agent-workspace--/<workerSessionId>/session.v4.jsonl.zstd`（node `zlib.zstdDecompressSync` 一行）看末尾 `assistant/message`；session 文件 mtime 在走 = 真在跑。`router.status=="idle"` 不代表活停了，看 `counts.tasks.working`。
 - `/m/api/send` 用 GET 会 405，必须 POST JSON。
 - Router 收到消息后自己分批派 Worker（第一轮可能几个 working 加一个 failed，failed 是它的重试，不用干预）；任务看板在 DSH web 的 Super-agent 面板里，用户能直接看到。
 - 别用 `/api/super-agent/ingest`（那是外部 im/github 事件入站）来派活；人直接下任务用上面的 session 消息。
+- 派单成功判据不是 `/m/api/send` 的 200，而是 ~60–90 秒后 `snapshot.counts.tasks.working > 0`；Router 读完任务会先派 2 条左右的侦察 Worker。用户催进度时先查这个，再解 working worker 的会话末尾看它做到哪一步，别只转述 `lastReport`（那字段常常是空的）。
+- 带 cookie 的 curl 突然返回空（JSON 解析报 `Expecting value`）= cookie 失效/DSH 重启过，重跑步骤 1 的 `?token=` 登录再查；别当 DSH 挂了。
+
+## 分阶段派活：上一阶段收尾后自动发下一阶段（用户说「做完直接进 X」）
+
+用户要求「合并完直接进审计」这类接续指令时，不要现在就把第二阶段塞进 router 会话（会和工作中的 Worker 抢/打乱计划），也不要靠人再喊一次：写一个盯梢脚本后台跑，条件满足才 `POST /m/api/send`。
+1. 第二阶段任务正文单独落文件（每行一段、可直接当 text）；盯梢脚本**发送时才读该文件**，所以等待期间你还能改任务书、补技能路径，不用重启脚本。
+2. 完成判据：`snapshot.tasks[]` 里第一阶段任务（按 title 关键字识别，注意排除同名侦察类任务）已有 `lastReport`，**且** `router.status == 'idle'` 且 counts 的 working/queued/starting/blocked-approval/blocked 全为 0，连续 2 次（每分钟一次）成立才发——单次空闲可能是批次间隙，`blocked-approval` 不等于做完。
+3. 盯梢循环带上限（8h）与 flag 文件防重发；用 `terminal(background=True, persist_on_release=True, notify_on_complete=True)` 起，不要 nohup。
+4. 任务书里给 Worker 的外部资料一律写**绝对路径**（服务器共享盘），并写明「开工先读、照清单打勾、缺证据退回」；Worker cwd 都是 /opt/data 不代表它会自己找文件。
+
+## 查 Super-agent 进度（服务器端 / Mac 端）
+
+用户问「两端超级智能体进度」时，两端查法不同，别只查服务器。
+
+- **服务器端**（容器内，带 cookie）：`GET /api/super-agent/status` 读 `snapshot.router.status`（running/idle）、`snapshot.counts.tasks`（queued/starting/working/failed/idle）、失败任务看 status=failed 的 title；`snapshot.tasks[].lastReport` **只有 reason/at、没有正文**，要结论预览得打 `GET /api/super-agent/ui/activity?limit=N` 的 `lastReport.preview`。顶层 `lastError` 常是历史残留（如 `the Worker is already running task tsk_…`），不能当现行卡点。
+- **任务状态 `idle` ≈ 已完成待命**，不是没开始；还有没有活只看 counts（working/queued/starting > 0）。
+- **Mac 端**（桌面版 DSH，容器够不到它的 HTTP API）：直接读它的数据文件 `~/Library/Application Support/dsh-super-agent/workspace/.dsh/super-agent/journal.jsonl`（同行目录 `router.json` 有 sessionId；`workspace/.dsh/instances.json` 是实例表，`workspace/.dsh/super-agent.topics.json` 存 topic 目标）。一行一事件，事件类型键是 **`t`** 不是 `type`：`task.created`（`task.title`）、`task.updated`（`patch.status` + ms 时间戳 `at`）、`task.reported`（`report.reason` completed/error + `report.text` 完整结论）、`trigger.*`/`batch.*` 是 Router 批次。
+- Mac 端任务状态会长期停在 `working`（报告回来了 Router 也没改），**判断停没停看最后事件时间**：journal 最后事件和 mtime 跟现在差几小时就是已停手等指令；「最近在干什么」= 按 task.updated/reported 时间倒排最近 5 条 title。
