@@ -1,6 +1,11 @@
 ---
 name: shenfeng-jibing
 description: "神峰通考(备)·疾病"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 神峰通考 · 健康疾病

@@ -1,6 +1,11 @@
 ---
 name: shenfeng-jinbuhuan-gejue
 description: "神峰通考(备)·金不换歌诀"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 神峰通考 · 金不换骨髓歌断·看命绳尺

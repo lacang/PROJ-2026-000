@@ -1,6 +1,11 @@
 ---
 name: zpsz-yin-ge
 description: "子平真诠(备)·印格"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 子平真诠 · 印绶格

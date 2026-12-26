@@ -1,6 +1,11 @@
 ---
 name: sanming-tongyong
 description: "三命通会·通用"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 三命通会·通用断法（性情/疾病/寿夭/贫贱/六亲/小儿）

@@ -1,6 +1,11 @@
 ---
 name: yuanhai-cai-ge
 description: "渊海子平(备)·财格"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 渊海子平 · 财格（正财+偏财）

@@ -1,6 +1,11 @@
 ---
 name: yuanhai-nayin
 description: "渊海子平(备)·纳音"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 渊海子平 · 纳音体系

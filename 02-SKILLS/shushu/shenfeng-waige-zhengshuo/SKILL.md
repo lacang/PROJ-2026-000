@@ -1,6 +1,11 @@
 ---
 name: shenfeng-waige-zhengshuo
 description: "神峰通考(备)·外格正说"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 神峰通考 · 外格正说

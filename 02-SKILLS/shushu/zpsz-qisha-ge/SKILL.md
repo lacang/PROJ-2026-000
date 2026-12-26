@@ -1,6 +1,11 @@
 ---
 name: zpsz-qisha-ge
 description: "子平真诠(备)·七杀格"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 子平真诠 · 七杀格

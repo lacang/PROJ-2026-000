@@ -1,6 +1,11 @@
 ---
 name: shenfeng-zhengguan-ge
 description: "神峰通考(备)·正官格"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 神峰通考 · 正官格

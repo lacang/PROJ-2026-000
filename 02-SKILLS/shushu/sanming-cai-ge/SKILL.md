@@ -1,6 +1,11 @@
 ---
 name: sanming-cai-ge
 description: "三命通会·财格"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 财格技能包（sanming-cai-ge）

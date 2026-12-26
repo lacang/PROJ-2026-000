@@ -1,6 +1,11 @@
 ---
 name: sanming-nvming
 description: "三命通会·女命"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 三命通会·女命（论女命章）

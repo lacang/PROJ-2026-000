@@ -1,6 +1,11 @@
 ---
 name: shenfeng-bingyao-bafa
 description: "神峰通考(备)·病药八法"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 神峰通考 · 元规则·病药八法

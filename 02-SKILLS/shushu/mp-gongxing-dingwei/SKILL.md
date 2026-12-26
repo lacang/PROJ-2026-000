@@ -1,6 +1,11 @@
 ---
 name: mp-gongxing-dingwei
 description: "盲派·宫星定位"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 盲派宫星定位断命法

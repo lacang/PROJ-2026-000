@@ -1,6 +1,11 @@
 ---
 name: wuxing-mingli
 description: "五行精纪·命理"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 命例六亲性情

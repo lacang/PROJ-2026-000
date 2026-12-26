@@ -1,6 +1,11 @@
 ---
 name: sanming-rishi
 description: "三命通会·日时"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 三命通会·日时断法

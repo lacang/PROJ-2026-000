@@ -1,6 +1,11 @@
 ---
 name: wuxing-jishen
 description: "五行精纪·吉神"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 吉神贵格

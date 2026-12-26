@@ -1,6 +1,11 @@
 ---
 name: mp-suduan-koujue
 description: "盲派·速断口诀"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 盲派速断口诀

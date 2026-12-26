@@ -1,6 +1,11 @@
 ---
 name: wuxing-sanyuan
 description: "五行精纪·三元"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 五行三元与胎元

@@ -1,6 +1,11 @@
 ---
 name: yuanhai-xingqing
 description: "渊海子平(备)·性情"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 渊海子平 · 性情断法

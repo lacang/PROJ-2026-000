@@ -1,6 +1,11 @@
 ---
 name: shenfeng-shenqu-bafa
 description: "神峰通考(备)·神趣八法"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 神峰通考 · 神趣八法

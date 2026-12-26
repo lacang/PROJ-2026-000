@@ -1,6 +1,11 @@
 ---
 name: yuanhai-zhengguan-ge
 description: "渊海子平(备)·正官格"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 渊海子平 · 正官格

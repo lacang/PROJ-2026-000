@@ -43,6 +43,19 @@ topic: 不花 TikHub 费用，从用户自己的登录态页面读全一条抖�
 - 台账用一张小表按「包 / 版本 / 仓库 / 星 / 周下载 / 许可」落四人一组的插件，最省字也最好核。
 - **先说清插件是给哪个运行时用的。** 视频讲 DSH（DeepSeek Harness）插件时，我们的底座是 Hermes，这类插件装不到 Hermes 上；回复第一句就点明「这是 DSH 的，不是我们这套」，再给四个的功能和核到的数字，最后问要不要在跑 DSH 的那台装一个——别写成「我们也能装」。
 
+## 日榜 / 清单类视频：文案自带仓库清单，按组核星数
+
+日更榜单号（「第 N 期」「往下挖新面孔」）的 `desc` 里直接列着一串 `owner/repo`，清单不用抽帧就能拿：
+
+1. `_ROUTER_DATA` 的 `desc` 里把 1–10 名仓库名逐个抠出来，先看数量对不对（标题说 10 个就得是 10 行）。
+2. 仍然抽一次联络图（`fps=1/6,scale=420:-1,tile=2x2` 出 2–4 张），因为**画面才有分组主题和中文外号**（「让AI干活更靠谱」「管家里的事」这类小节标题、每个仓库的一句话定位、片尾的「今日最值得试」）。纯看 desc 只能得到裸仓库名，台账记不成「按什么分组」。
+3. 逐个 `GET https://api.github.com/repos/<owner>/<repo>`（带 `<本机凭据文件>`）拿 `stargazers_count` / `forks_count` / `license.spdx_id` / `created_at` / `pushed_at` / `description`，台账写成「视频画面 X → 查时 Y」两列，视频里的星数一定是旧数。**owner 名 404 是常态，不是仓库不存在**：hash 风格的 owner（`pingodotgg` / `theyysidev` / `kali0321` 这类）vision 读错、画面和 desc 互相不一致都会 404；拿 `search/repositories?q=<名>&sort=stars` 对回真名（`pingdotgg/t3code`、`thesysdev/openui`、`kalil0321/reverse-api-engineer`），台账写「视频写作 X，实为 Y」。desc 里的写法比画面可信，但最终以 API 的 `full_name` 为准。
+   - 同一 owner 的另一个仓库、或前一天台账已核过的仓库（红榜常与前一期重叠）直接写「同 158 期 / 与昨日 dsh-TUI 同一作者」，不重查不重写。
+   - 作者主页 `https://www.iesdouyin.com/share/user/<sec_uid>` 拿不到 `follower_count`（反爬），台账写「粉丝未取到」，别估。
+   - 视频自称的「前 11 单日 +N★」是它自己抓的 trending 快照，不逐个复核，台账标「未核日增」。
+4. `license.spdx_id` 返回 `NOASSERTION` 时再调 `/repos/<owner>/<repo>/license` 读 `license.name`（实测苹果研究仓返回 `Other`、`LICENSE`），台账写「非标准许可（Other）」，别写成 MIT 也别笼统写「开源许可」。
+5. 判断落点：这类日更搬运号的仓库都是真实存在的，但账号本身是批量产出（作者声明「内容由 AI 生成」、粉丝两位数、评 0 藏 1），**不是评测**。给爸爸的结论按「哪个和我们现在这套沾边」点名一两个（如新闻雷达对情报采集管道、DSH 插件对我们 Hermes 装不上），其余一句「与现有栈无关」带过，别逐条吹。
+
 ## 本机 ASR 跑不了时：裁底部字幕带拼图读全片
 
 口播类视频（字幕全程在屏、无章节要点）要拿全文，ASR 是首选；但 `import torch` 失败、本机没有 funasr 时不要卡住，字幕带拼图一样能读全，且比整帧拼图更稳：
@@ -78,7 +91,7 @@ ffmpeg -v error -y -i v.mp4 -vf 'fps=1/2.2,crop=iw:ih*0.22:0:ih*0.70,scale=460:-
    - 抽帧识别文字时把图切小：`ffmpeg -v error -y -i in.mp4 -vf 'fps=1/6,scale=480:-1' -q:v 5 f_%02d.jpg` 逐张送 `vision_analyze`；大尺寸拼图（tile 5x4 之类）容易在 vision 超时。
    - 要限定取几帧就用 `-frames:v N`，不要写 `-vsync 0`（新版 ffmpeg 已移除该参数，报 `Unrecognized option 'vsync'` 直接退出）。
    - 登录态浏览器在 Mac、ffmpeg 常在容器：按 `Mac 上 curl 下载 mp4 → scp 回容器 → 容器 ffmpeg 抽帧` 走，别在 Mac 上找 ffmpeg。容器直接 `curl` douyinvod 直链（带 Referer + 桌面 UA）实测也下得动，下不动再挂 `-x http://127.0.0.1:7890`。
-   - 要一眼扫全片找线索，直接对源视频用 tile 滤镜出一张联络图，省掉先切帧再拼接：`ffmpeg -v error -y -i in.mp4 -vf 'fps=1/4,scale=540:-1,tile=2x4' -frames:v 1 grid.jpg`；2x4 是 vision 能读全的上限，别再放大。**vision 超时就把同一份素材重切成 2x2、单帧 420px 的两张**（`-vf 'fps=1/4,scale=420:-1,tile=2x2' -frames:v 2 g%02d.jpg`），别重试原来那张大图；分两张读全 8 格比一张 2x4 稳。**重切后的 2x2 仍超时（同一素材连续两次超时）就停掉 vision，改走转写**，别在拼图上再切更小图耗轮次。
+   - 要一眼扫全片找线索，直接对源视频用 tile 滤镜出一张联络图，省掉先切帧再拼接：`ffmpeg -v error -y -i in.mp4 -vf 'fps=1/4,scale=540:-1,tile=2x4' -frames:v 1 grid.jpg`；2x4 是 vision 能读全的上限，别再放大。**vision 超时先原样重试一次**（超时多是瞬时，同一张 2x4 拼图重试常直接过），仍超时再**把同一份素材重切成 2x2、单帧 420px 的两张**（`-vf 'fps=1/4,scale=420:-1,tile=2x2' -frames:v 2 g%02d.jpg`），别重试原来那张大图；分两张读全 8 格比一张 2x4 稳。**重切后的 2x2 仍超时（同一素材连续两次超时）就停掉 vision，改走转写**，别在拼图上再切更小图耗轮次。
    - **用户问的是「他讲了什么、有哪些方向」而不是「画面里是哪个工具」时，直接走转写，跳过抽帧。** 联络图只回答屏幕上的字，口播的论证结构和方向清单只在音频里；3 分钟视频（playwm 直链 `-A '<iPhone UA>' -e 'https://www.douyin.com/' -m 180` 一次能下全约 37 MB，`ffprobe` 验时长）。转写别临场写脚本：`sed 's/hotword=.*/hotword="<该领域专名> …")/' /opt/data/scripts/asr_funasr.py > asr_<名>.py` 换掉原文件里写死的带货 hotword，再 `(nohup python3 asr_<名>.py v.mp4 out.txt 200 > asr.log 2>&1 &)` 放后台（execute_code 的 `terminal()` 没有 background 参数，子 shell 的 `nohup &` 是唯一能起后台的写法），进度看日志与输出文件是否生成。
    - 联络图上某个小字（如角落的仓库标签）看着像地址但核 404，先回原始帧高分辨率复核：`ffmpeg -v error -y -i in.mp4 -vf "select='between(t,26,32)',scale=1080:-1" -frames:v 4 hi_%02d.jpg` 再送 vision。低分辨率拼图的小字很容易被读成根本不存在的地址，没在第二张高清帧里出现就别写进台账。
 5. **短视频默认不做逐字稿，但用户明确要求时立刻做**：默认读到要点就停，别主动上 FunASR（用户说过发的短视频一般不需要）。但用户明确说「下载下来转文字」时照做，不要拿默认规则挡明确指令。
@@ -112,3 +125,5 @@ ffmpeg -v error -y -i v.mp4 -vf 'fps=1/2.2,crop=iw:ih*0.22:0:ih*0.70,scale=460:-
 - **许可类文件是真源，仓库描述只是门面。** 描述写「源码公开，新增部分限非商用」、license API 返回 `NOASSERTION` 时，去读 `NOTICE.md` / `LICENSE` / `LICENSES/` 拿准确说法（哪些提交按 MIT、哪些按非商用、商业授权怎么申请），台账按它写。
 - **视频说「完整清单在评论区置顶」时，置顶常常并不存在。** `douyin comments --all` 拉到的全部评论里找不到那条清单、只有作者一句「我发过，沉底了」时，别卡在评论区也别编：名字清单回登录态页面的章节要点里读（分层列名很常见），台账写「视频称清单在置顶，实际评论无此条」，抓取通道照实写章节要点。
 - **口播的「累计 N 万 Star」用逐个仓库实读星数累加核对，并注明口径。** 一屏 15 个工具时先按章节要点里的名字映射到 owner/repo，逐个 `GET /repos/...` 拿 `stargazers_count` 与 `license`，再求和与口播数字比；同名多仓（如 `bytedance/UI-TARS` 与 `bytedance/UI-TARS-desktop`）会让总数差三四万星，台账要写清按哪个口径算、合计多少，别只写「对得上」。章节要点里的项目名常被同音写错（Immich 写成 lmmich），拼写对不上的先用 GitHub search 按星数/描述对回真仓库再记。改过名的仓库 API 会回 301（Open Interpreter 迁到 `openinterpreter/openinterpreter`），curl 加 `-L` 并记最终 `full_name`。
+- **免登录 `statistics` 可能整块是 0，登录态页面的点赞位也可能只渲染一个「赞」字没有数字。** 实测 `digg_count/comment_count/collect_count/play_count` 全 0 而 `share_count` 有数，同时登录态页面互动栏显示「赞 / 抢首评 / 收藏 / 1」。这时台账照实写「赞 页面未显示 / 评 0 / 藏 1 / 享 1」，**不写 0 也不自己填**；`抢首评` 就是评论为 0 的坐实。
+- **评论 API 返回 `"comments": null` 不是空数组**（`status_code.StatusCode: 0`），与「真没评论」同形——判法同上：看页面是否明写「抢首评 / 暂无评论」，别把 null 当抓取失败，也别当评论数未知去退 TikHub。

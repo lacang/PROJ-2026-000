@@ -1,6 +1,11 @@
 ---
 name: sanming-qisha-ge
 description: "三命通会·七杀格"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 三命通会·偏官（七杀）格 断法技能

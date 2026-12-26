@@ -1,6 +1,11 @@
 ---
 name: yuanhai-waige
 description: "渊海子平(备)·外格"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 渊海子平 · 外格+从格+化格

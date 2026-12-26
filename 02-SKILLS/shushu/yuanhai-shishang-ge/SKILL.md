@@ -1,6 +1,11 @@
 ---
 name: yuanhai-shishang-ge
 description: "渊海子平(备)·食伤格"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 渊海子平 · 食神格+伤官格

@@ -1,6 +1,11 @@
 ---
 name: yuanhai-jibing
 description: "渊海子平(备)·疾病"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 渊海子平 · 疾病断法

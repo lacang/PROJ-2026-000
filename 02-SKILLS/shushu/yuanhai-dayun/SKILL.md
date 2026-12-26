@@ -1,6 +1,11 @@
 ---
 name: yuanhai-dayun
 description: "渊海子平(备)·大运"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 渊海子平 · 大运与太岁吉凶

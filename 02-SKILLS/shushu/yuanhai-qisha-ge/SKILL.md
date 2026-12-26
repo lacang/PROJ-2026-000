@@ -1,6 +1,11 @@
 ---
 name: yuanhai-qisha-ge
 description: "渊海子平(备)·七杀格"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 渊海子平 · 七杀格（偏官格）

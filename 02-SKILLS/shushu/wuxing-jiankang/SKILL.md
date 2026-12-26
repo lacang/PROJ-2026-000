@@ -1,6 +1,11 @@
 ---
 name: wuxing-jiankang
 description: "五行精纪·健康"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 健康寿夭

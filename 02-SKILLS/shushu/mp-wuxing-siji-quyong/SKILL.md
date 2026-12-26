@@ -1,6 +1,11 @@
 ---
 name: mp-wuxing-siji-quyong
 description: "盲派·五行四季取用"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 盲派五行四季取用诀

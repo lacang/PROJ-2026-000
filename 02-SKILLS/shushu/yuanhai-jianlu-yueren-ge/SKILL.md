@@ -1,6 +1,11 @@
 ---
 name: yuanhai-jianlu-yueren-ge
 description: "渊海子平(备)·建禄月刃格"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 渊海子平 · 建禄格+月刃格+日刃格

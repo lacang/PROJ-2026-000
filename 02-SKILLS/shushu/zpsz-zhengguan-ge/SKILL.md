@@ -1,6 +1,11 @@
 ---
 name: zpsz-zhengguan-ge
 description: "子平真诠(备)·正官格"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 子平真诠 · 正官格

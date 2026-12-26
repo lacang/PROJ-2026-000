@@ -1,6 +1,11 @@
 ---
 name: bazi-mbti
 description: "八字MBTI"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 命理MBTI · 八字职业性格测试

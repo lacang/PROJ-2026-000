@@ -1,6 +1,11 @@
 ---
 name: mp-duanyun-changsheng
 description: "盲派·断运长生"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 盲派断运十二长生法

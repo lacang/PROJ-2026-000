@@ -1,6 +1,11 @@
 ---
 name: shenfeng-qisha-ge
 description: "神峰通考(备)·七杀格"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 神峰通考 · 偏官格（七杀格）

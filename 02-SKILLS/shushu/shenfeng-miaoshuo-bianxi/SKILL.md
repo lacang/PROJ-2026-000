@@ -1,6 +1,11 @@
 ---
 name: shenfeng-miaoshuo-bianxi
 description: "神峰通考(备)·妙说辨晰"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 神峰通考 · 谬说辨析·外格与神煞

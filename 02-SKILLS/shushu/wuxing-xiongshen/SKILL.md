@@ -1,6 +1,11 @@
 ---
 name: wuxing-xiongshen
 description: "五行精纪·凶神"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 凶神贫贱局

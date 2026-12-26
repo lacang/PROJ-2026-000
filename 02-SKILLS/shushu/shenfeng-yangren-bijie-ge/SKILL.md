@@ -1,6 +1,11 @@
 ---
 name: shenfeng-yangren-bijie-ge
 description: "神峰通考(备)·羊刃比劫格"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 神峰通考 · 阳刃比劫格

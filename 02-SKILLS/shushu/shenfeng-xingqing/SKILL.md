@@ -1,6 +1,11 @@
 ---
 name: shenfeng-xingqing
 description: "神峰通考(备)·性情"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 神峰通考 · 性情性格

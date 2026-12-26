@@ -1,6 +1,11 @@
 ---
 name: sanming-naying
 description: "三命通会·纳音"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 三命通会·纳音断法（sanming-naying）

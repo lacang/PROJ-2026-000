@@ -1,6 +1,11 @@
 ---
 name: yuanhai-nvming-shensha
 description: "渊海子平(备)·女命神煞"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 渊海子平 · 女命+神煞

@@ -1,6 +1,11 @@
 ---
 name: mingxue-zhendian
 description: "命理书蒸馏"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 命学真典

@@ -1,6 +1,11 @@
 ---
 name: yuanhai-yin-ge
 description: "渊海子平(备)·印格"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 渊海子平 · 印格（正印+偏印/倒食）

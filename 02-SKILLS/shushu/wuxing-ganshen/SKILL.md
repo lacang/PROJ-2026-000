@@ -1,6 +1,11 @@
 ---
 name: wuxing-ganshen
 description: "五行精纪·干支"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 干支论（十干·干合·支神）

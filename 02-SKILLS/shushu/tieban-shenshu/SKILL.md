@@ -1,6 +1,11 @@
 ---
 name: "tieban-shenshu"
 description: "条文断命"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 铁板神数（邵子神数）· 条文断命

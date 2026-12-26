@@ -1,6 +1,11 @@
 ---
 name: sanming-zhengguan-ge
 description: "三命通会·正官格"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 正官格（三命通会·综合派）

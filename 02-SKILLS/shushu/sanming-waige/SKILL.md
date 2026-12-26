@@ -1,6 +1,11 @@
 ---
 name: sanming-waige
 description: "三命通会·外格"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 什么时候用它

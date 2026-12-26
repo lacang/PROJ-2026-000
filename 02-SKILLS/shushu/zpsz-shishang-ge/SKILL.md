@@ -1,6 +1,11 @@
 ---
 name: zpsz-shishang-ge
 description: "子平真诠(备)·食伤格"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 子平真诠 · 食神格

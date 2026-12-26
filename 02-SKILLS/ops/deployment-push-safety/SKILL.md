@@ -53,6 +53,18 @@ metadata:
 - deploy key **绑单个仓库**：第二个新仓要再挂一遍再推；每挂一次，仓库主人会收到 GitHub 通知邮件（「以下 SSH 密钥由 <owner> 添加到 …」），动手前在回话里提一句，否则他会拿邮件来问。
 - **私有仓 Actions 被计费挡住时的兜底**：guard job 0 step 直接失败、annotation 写 `recent account payments have failed or your spending limit needs to be increased`，是账户级计费/花费上限拦私有仓，public 仓 Actions 照跑。改法：建临时 public 仓（如 `<owner>/<repo>-ci`），`git push --force https://x-access-token:$TOK@github.com/<owner>/<repo>-ci.git HEAD:main`，`gh workflow run <wf> -R <owner>/<repo>-ci --ref main -f version=… -f force=true`，轮询 `gh run list --json status,conclusion`，完成后 `gh run download <run_id>` 取 artifact（IPA 等），编完记得清理/转私。工作流只 upload-artifact、不建 release，所以 public 镜像不会把发布物漏出去；但源码会短暂公开，完事关掉。
 
+## 回滚点定位（「这套东西是从哪个版本开始给我做的」）
+
+用户质问「这个糟糕的东西从哪个版本开始的，我要回滚」时，先给准回滚点再动手，不要猜、不要先提。
+
+1. **先划时间段**：在发布分支上跑 `git log --first-parent --date=format:'%m-%d %H:%M' --pretty='%h %ad %s' -20`，把版本号 bump 提交（`chore: bump to X.Y.Z(N)`）和文档提交当路标；`git log --all --grep='0.6'` 追版号历史。
+2. **找特性是从哪条分支搬进来的**：功能往往先在另一条特性分支存在过，后来 merge 回主线。看 merge 提交的两个父：`git show --stat <merge>`，第一个父是你主线，第二个父是特性分支头；回滚点＝主线在 merge 前那个提交，不是特性分支的起点。
+3. **同一次 merge 里可能夹了不相干的修复**：拆出独立小提交就能 cherry-pick 回来（例：毛玻璃 merge 里夹的任务时间修复）。回滚前看一眼那几个提交 diff，再决定要不要单独挑回。
+4. **动手方式**：从基线提交新建分支（如 `rollback/<版本号>`），旧分支和旧提交一个不删；commit 只在本地，不 push main。删分支是不可逆的，不为了干净而删。
+5. **产物/回执落一个独立目录**（`09_Projects/<项目>-回滚/`），重新编译产物确认版本号回退、争议特性确实不存在，再发回执。
+
+6. **用户半途改口「不用了，我让别人弄」（例如转给 Codex）：立即停，不辩解。** kill 刚起的后台任务（包括它拉起的子进程），再核实没留下半成品：仓库 HEAD 未动、工作树干净、无新建分支、无产物目录，回一句「停了，分支没建，仓库没动」，并把交接要的参数（源目录、丢哪几个提交、从哪个提交起新分支）一行给齐。半成品比没做更糟——对方另起炉灶时会撞到同一目录的半成品。
+
 ## 无真实基础设施时的验证
 见 references/mock-harness-verification.md：用 PATH 前置的桩二进制验证控制流，不碰生产。
 

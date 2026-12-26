@@ -40,7 +40,7 @@ curl -s -H "Authorization: Bearer $TOK" -H 'Accept: application/vnd.github+json'
 
 **找某个博主／创作者本人的仓库时，按建仓日期切，不按星数猜。** 先把分享链接解成正文和发布时间（抖音短链：`curl -s -o /dev/null -w '%{url_effective}' -L <短链>` 取到 `video/<id>`，再用 TikHub `fetch_one_video` 拿 `desc` 与 `create_time`），然后用 `created:>YYYY-MM-DD` 加主题词搜、按 stars 排序：建仓日期与发布日同一天、README 关键词对得上的才是本人。星数最高的通常是被转发带火的机构项目，不是作者那个。
 
-**UGC（短视频字幕/截图/弹幕）里的项目名会拼错：`search/repositories?q=<名> in:name` 返回 `total_count=0` 时，先 web_search 这个名字找正确拼写和 owner，再回 GitHub 搜，别判定「仓库不存在」。** 视频把 `SkillSpector` 写成 `SkillSpecter`（少一个 c），直接搜零结果，`web_search("<名> GitHub AI agent")` 一下就带出正确名与 owner。高重名项目一定要先拿到 `full_name` 再下结论。
+**UGC（短视频字幕/截图/弹幕）里的项目名会拼错：`search/repositories?q=<名> in:name` 返回 `total_count=0` 时，先 `search/repositories?q=<名>&sort=stars&per_page=5` 看头几名，按星数量级和 description 对回真名（`pingodotgg/t3code` → `pingdotgg/t3code`、`theyysidev/openui` → `thesysdev/openui`），或 web_search 这个名字找正确拼写和 owner，再回 GitHub 搜，别判定「仓库不存在」。视频把 `SkillSpector` 写成 `SkillSpecter`（少一个 c），直接搜零结果，`web_search("<名> GitHub AI agent")` 一下就带出正确名与 owner。高重名项目一定要先拿到 `full_name` 再下结论；台账里把视频拼写和真名都记上。
 
 ## 二、必守的两条命令形态
 
@@ -51,6 +51,24 @@ curl -s -H "Authorization: Bearer $TOK" -H 'Accept: application/vnd.github+json'
 **要读仓库里多个文件时，先一次取全树，不要逐个 `contents`。** `https://api.github.com/repos/<o>/<r>/git/trees/<branch>?recursive=1` 落一个 JSON，本地筛路径（`[p for p in paths if 'cardputer' in p.lower()]`），再只取真正要读的那两三个文件。曾为找某个 build env 在不在，循环拉了 50 个 `.ini`，两分钟和上下文全花在无关文件上，而一次 tree 调用就能列出全部命中。
 
 **跨多个仓库拉 metadata 时逐个落盘 + 短超时，别一次并发全拉。** 一轮里同时拉九个仓库的 README/metadata 会整体超时，只落两个文件、汇总脚本还没跑完；改成逐仓库短超时、每个仓库单独写 `<name>.meta`，超时也只丢一个、进度可续。汇总时直接读盘上的 `.meta`，别在内存里攒全部结果——中途挂了还能读盘重算。
+
+**网络极慢（十几 KB/s）又必须拿一整个私有仓库的指定提交时，别硬扛 git clone / codeload。** git fetch 报 `early EOF` / `fetch-pack: unexpected disconnect`，codeload tarball 下到一半截断，`curl -C -` 续不上（响应没有 content-length、不支持 Range）。改成：`api.github.com/repos/<o>/<r>/git/trees/<commit>?recursive=1` 落盘拿到全树（每条 blob 带 sha 和 size）→ 只挑要的目录（脚本/后端/顶层文档，跳过几十 MB 的 evidence、资源目录）→ 线程池 6 并发逐文件 `curl -sL -H "Authorization: Bearer $TOK" -o <out> https://raw.githubusercontent.com/<owner>/<repo>/<commit_sha>/<path>` → 落盘后校验 `os.path.getsize(out) == tree 里的 size`。
+
+**raw 路径里的 sha 必须是 commit sha；写 blob sha 会返回 14 字节的 `404: Not Found`，curl 退出码仍是 0。** 所以不能信「下载成功」，一律按 size 校验，14 字节的文件删掉重拉。
+
+**部署脚本要校验 `git rev-parse HEAD^` 或 `git diff HEAD^ HEAD` 时，光有 tarball 不够，要一个带历史的真 git 仓库。** 慢网下用稀疏部分克隆，只拉 commit+tree 不拉 blob：
+
+```bash
+cd <空目录> && git init -q && git remote add origin https://github.com/<o>/<r>.git
+git config credential.helper '!f() { echo username=x-access-token; echo password=$GH_TOKEN; }; f'
+GH_TOKEN=$(cat <本机凭据文件>) git -c http.version=HTTP/1.1 fetch --filter=blob:none --depth=2 origin <commit_sha>
+git sparse-checkout init --cone && git sparse-checkout set scripts prototype docs tests tools
+git checkout -q FETCH_HEAD
+```
+
+`--depth=2` 让 `HEAD^` 就是父提交（`git rev-parse HEAD^` 能对上）；`git diff --quiet HEAD^ HEAD -- <未检出目录>` 只比 tree 里的 blob sha，不会触发拉 blob；工作树里跳过的目录会被当成未改动，所以 `git diff --quiet HEAD -- <已检出目录>` 干净。
+
+**宿主仓库 origin 是 `git@github.com:...`、容器里没有 SSH key 时**，给容器 git 全局加两条，让脚本里原有的 `git fetch origin` 直接走 HTTPS + GH_TOKEN：`git config --global url.https://github.com/.insteadOf 'git@github.com:'` 和上面的 credential.helper（helper 从环境变量 `$GH_TOKEN` 读，不把 token 写进配置文件）。
 
 **`HEAD` 当分支名取原文。** 不知道默认分支时用：
 

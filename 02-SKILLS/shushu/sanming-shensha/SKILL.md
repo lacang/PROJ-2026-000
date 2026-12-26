@@ -1,6 +1,11 @@
 ---
 name: sanming-shensha
 description: "三命通会·神煞"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 三命通会·神煞配置与吉凶轻重

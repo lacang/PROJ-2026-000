@@ -1,6 +1,11 @@
 ---
 name: wuxing-dayun
 description: "五行精纪·大运"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 大运太岁岁运

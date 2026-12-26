@@ -1,6 +1,11 @@
 ---
 name: shenfeng-shishang-ge
 description: "神峰通考(备)·食伤格"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 神峰通考 · 伤官食神格

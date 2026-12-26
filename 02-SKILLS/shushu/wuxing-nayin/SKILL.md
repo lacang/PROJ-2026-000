@@ -1,6 +1,11 @@
 ---
 name: wuxing-nayin
 description: "五行精纪·纳音"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 六十甲子纳音与取象

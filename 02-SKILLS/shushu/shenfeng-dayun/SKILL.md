@@ -1,6 +1,11 @@
 ---
 name: shenfeng-dayun
 description: "神峰通考(备)·大运"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 神峰通考 · 大运流年

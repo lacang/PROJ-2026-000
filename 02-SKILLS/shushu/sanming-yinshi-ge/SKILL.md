@@ -1,6 +1,11 @@
 ---
 name: sanming-yinshi-ge
 description: "三命通会·印食格"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 印食伤刃禄格（《三命通会》印绶 / 食神 / 伤官 / 阳刃 / 建禄）

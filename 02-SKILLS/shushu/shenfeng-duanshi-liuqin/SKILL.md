@@ -1,6 +1,11 @@
 ---
 name: shenfeng-duanshi-liuqin
 description: "神峰通考(备)·断事六亲"
+metadata:
+  hermes:
+    requires_toolsets:
+      - __shushu_hidden__
+
 ---
 
 # 神峰通考 · 断事六亲
