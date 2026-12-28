@@ -20,6 +20,7 @@ metadata:
 - 用户甩来一组项目/工具（榜单截图、九宫格、链接清单）问「有没有有用的」——这是筛工具可用性，不是选题分析
 - 需要按主题找开源工具、数据集、资料库，而 web_search 只能给博客不给仓库
 - 需要在仓库里取一手内容（清单、词表、配置模板），而不只是推荐链接
+- 用户接着问某个被推荐的开源项目/App「这玩意靠谱吗 / 安全吗 / 能不能装」——按 `references/project-trust-audit.md` 做信任审计（源码扫描、APK 哈希与签名证书、无 CI、配套闭源 App、下载渠道），结论分「靠谱面 / 不靠谱面 / 一句可执行结论」
 
 不适用：已知仓库名只查单个 README（直接 raw.githubusercontent 一次就够）；查代码内容用 `search/code`（需 token，且限流更严）。
 
@@ -127,6 +128,8 @@ m = re.search(r'<textarea id="Kinks">(.*?)</textarea>', txt, re.S)
 装 Python 工具／从 git 拉包**必须带本机代理**：pypi 直连会静默超时，`uv tool install` 挂死、重试无效。带 `HTTPS_PROXY=HTTP_PROXY=ALL_PROXY=http://127.0.0.1:7890` 再装。这是安装 FIX，不是「这个源不能用」的结论。
 
 **判断工具是否真正可用靠一次最小实测，不看 star 数或 README 承诺**：装完先 `--version` 通，再拿一个已知样本跑一遍最小模式。扫描／审查类工具一律用本地模式（`--no-llm`），不把用户内容发给外部模型。给 skill 做安全扫描用 SkillSpector，CLI 细节与误报判读见 `references/skill-vetting.md`。
+
+**「靠谱吗」的信任审计**（拉源码 grep 埋点/外联/危险 shell、APK 核 sha256 与签名证书、dex 扫 tracker、无 CI 的不可复现性、闭源配套 App、第三方下载站、结论三段式）见 `references/project-trust-audit.md`。
 
 ## 七、别做的事
 

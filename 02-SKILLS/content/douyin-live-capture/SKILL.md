@@ -178,6 +178,16 @@ GET  /api/v1/douyin/web/fetch_user_live_info_by_uid?uid=...                     
 - 剪完用户接着说「加字幕 / 调好颜色字号字体」：走 chinese-audio-transcription 技能下的「视频烧录中文字幕」参考（subtitle-burnin）——ASS 烧录硬字幕 + 三版同帧样式对比让用户挑，默认推荐白字红底。
 - 长时间录制挂接力：注册一个 `script` + `no_agent=true` + `deliver=local` 的 Hermes cron interval 任务，脚本轮询录制日志的出现完成标记后自动触发后处理，健康时零 stdout 不打扰用户（容器无 systemd，pid 1 是 s6-svscan，用 cron 脚本模式而不是 systemd service 做保活/接力）。
 
+### 预约录制：「16 点到 17 点去录一场，录完切一个循环，失败 17 点重录」
+
+主人提前给窗口而不是「现在开始」时，**别用 cron 到点起 agent 再开录**（调度延迟 + agent 开销）；用「一个脱管编排进程 + 一个空输出型播报看门」两层，用户只需最后看一句话：
+
+1. **编排脚本**（`/opt/data/scripts/ximai_record_<日期>.py`，`terminal(background=true, persist_on_release=true)` 起）：内部 `sleep` 到点 → 调 `dyhub_live_record.sh <web_rid> 3600 <前缀>` → 校验 → 失败就 sleep 到备用窗口再录一次 → 成功后后处理：抽 mp3（`-vn -ac 1 -ar 16000`）→ funasr venv 跑 `asr_full.py` → `live_paras.py` 出节点 → 选一玐 → `ffmpeg -ss/-to -c copy` 切 mp3 → 写整理 md（节点表 + 循环内逐句转写，标清「转写只作结构参考」）→ 写 `result.md`。任何一步失败都把原因写进 `result.md` 再退出，别静默死。
+2. **校验判据**：`video.flv` 体积 > 80 MB 且 `ffprobe` 时长 ≥ 40 分钟才算录成（录完的 flv 才能信 duration）；不够就走备用窗口重录，不要拿半段去转写。
+3. **选一玐的算法**：找一对「开 → 收」节点，时长 10–26 分钟内、优先接近 16 分钟的那对；没有开节点就退而用相邻两个「收」之间的窗口；都没有才取中间 16 分钟并在文档里标「待人工确认」。
+4. **播报看门**（cron `no_agent=true` + `script`）：脚本只在 `result.md` 存在且 `.sent` 标记不存在时 print 一次并写 `.sent`，其余 tick 空 stdout（空输出不发消息）；schedule 只盖出结果的时间窗（如 `4/10 17-18 * * *` + `repeat=12`），没结果就静默。`cronjob_manage` 的 `script` 必须写相对 `/opt/data/scripts/` 的纯文件名，传绝对路径直接报错。
+5. **交付口径**：他说「不用给我发任何东西，整理好了告诉我」= 文件（mp3 片段 + 整理 md + 录像）全留服务器，消息里只报起止时间码、循环时长、两个路径。
+
 ## 坑
 
 - **坑：`dyhub_live_record.sh` 和 `dyhub_sse_to_jsonl.py` 都在 scratch、都会被 prune，后果不同。** 主录制脚本丢了就是 `No such file or directory`、直接开不了录（整条链路要重建）；采集脚本丢了则 ffmpeg 录像照常写文件、但 `collect.log` 报 `can't open file ... No such file or directory`，events.jsonl 全空，很容易误判成「这场没评论」。两个的持久备份都在本技能 `scripts/`，丢了就 `cp` 回 scratch 再跑，别自己重推链路。单个补采：`timeout <秒> ssh -i <SSH私钥路径> root@<服务器IP> "curl -sN -m <秒> 'http://127.0.0.1:8757/api/events?roomId=<web_rid>'" | python3 /opt/data/cache/scratch/dyhub_sse_to_jsonl.py <目录>/events.jsonl`。字段坑：dyhub SSE 方法名是 `rawMethod`，汇总脚本读 `raw_method`，备份脚本已做映射。
@@ -197,3 +207,7 @@ GET  /api/v1/douyin/web/fetch_user_live_info_by_uid?uid=...                     
 - **坑：从页面 HTML 正则抠流地址。** HTML 里搜得到的 flv URL 常只有 `expire`、缺 `sign`，直接给 ffmpeg 拉就是 `403`（实测西麦直播间）。诊断时把它和一条已知能拉的流逐参数对比，一眼看出缺 `sign`；修复只能从真实请求重抓（第 2 节），别在 HTML 上继续调正则。
 - **坑：`terminal()` 前台命令用 `nohup/disown/setsid` 包后台会被拒**，工具要求改用 `terminal(background=true, notify_on_complete=true)`；被拒那次整条命令（含前面的 `cp` 备份恢复）一个字都没执行，所以恢复脚本备份要放在单独的调用里先落地，再起后台录制。
 - **坑：dyhub `POST /api/rooms/connect` 可能 >8 秒**，`curl -m 8` 超时（exit 28）但房间其实连上了；给 `-m 25`，拿不准先查 `/api/rooms` 看 status 是不是 `live`，别重复 connect。
+- **坑：connect 返回时房间可能还是 connecting（约 5–8 秒后才 live），立刻 `GET /stream` 会拿到 `{"error":"获取直播流失败: 房间弹幕通道未建立"}`**。脚本必须在 connect 后轮询 `/api/rooms` 等 status=live 再取流；17:00 整点若撞上 dyhub 容器重启，connect 会返回空，先等容器 healthy 再重试。
+- **坑：挂上录制就撒手，失败了他骂才知道（2026-12-27 西麦两次翻车）。** 16:00 那次弹幕通道未建立直接失败、17:00 那次撞 dyhub 容器重启收到空响应就退出且不重试，17:11 主人发火才查出来。规则：开录 30 秒内自检「进程在 + 文件在长」，之后每 30 秒一次并写状态文件；取流失败（空响应、通道未建立）自动重试并等房间 live，不许一次失败就退出。
+- **坑：后处理 ASR 超时按固定值设、失败只落一个失败文件（2026-12-27 同一条）。** 45 分钟音频在 4 核机上 ASR 要 40 分钟以上，2400 秒超时被掐断后只写了一句「后处理失败」，整条录制白录。超时要按音频时长估（不少于音频时长 ×1.2）；失败要降级（分片跑或换轻量模型）并主动回报，不能只留失败文件就完事。
+

@@ -65,10 +65,25 @@ ffmpeg -v error -y -i v.mp4 -vf 'fps=1/2.2,crop=iw:ih*0.22:0:ih*0.70,scale=460:-
 ```
 
 - 先只出 1 张（`-frames:v 1`）送 vision 验字幕清晰且没裁歪，再放全量；4 分半视频出 8 张、每张 16 条字幕，逐张让 vision「逐行从左到右、从上到下照抄每格字幕，空的写（空）」。
-- 裁切位置要按实际分辨率调：720×960（3:4）的视频底部字幕在 `ih*0.70` 起、高 `0.22*ih` 这一带；9:16 竖屏先抽一帧看字幕在哪再定 y 偏移，别照抄常量。
+- 裁切位置要按实际分辨率调：720×960（3:4）的视频底部字幕在 `ih*0.70` 起、高 `0.22*ih` 这一带；1280×720（16:9）横屏在 `ih*0.76` 起、高 `ih*0.18`，`fps=1/2.2,crop=iw:ih*0.18:0:ih*0.76,scale=640:-1,tile=4x4` 每张盖约 35 秒，5 分 47 秒视频 10 张读完；9:16 竖屏先抽一帧看字幕在哪再定 y 偏移，别照抄常量。
 - 裁带拼图比整帧拼图小得多、字更大，整帧 4x4/480px 超时的素材，裁带 4x4/460px 通常一次就过；同一素材连续两次 vision 超时就停手换法，别切更小图耗轮次。
 - 字幕是按句切的，2.2 秒一帧会有重复帧、偶有空格，按时间顺序去重再顺成通稿；口播里被截半句的地方用相邻两帧拼。
 - 跑后台 ASR 后**先 tail 一眼日志**（`tail -3 asr.log`）再等输出文件：`ModuleNotFoundError` 这类会在几秒内出现在日志里，不看日志就会白等几分钟还当它在跑。
+
+## 「N 段提示词 / N 条原则」类视频：提示词在卡片上，按章节截中心区 + 高清单帧核数字
+
+视频标题或章节要点里出现「提示词1」「提示词5」这类章节名时，交付是那 N 段提示词逐字原文，不是章节摘要的转述。做法：
+
+1. **章节要点当索引**：登录态页面 innerText 里的章节名常直接标出「提示词1：先查根因」「提示词5：按功能拆文件」和时间戳；没标出的段按口播字幕里「给审核的AI发这段提示词」「然后给审核的AI发这段提示词」这类引子找时间点。
+2. **只裁画面中心区做 4x4**，整帧拼图会被背景和底部字幕干扰、卡片字被缩太小：
+   ```bash
+   ffmpeg -v error -y -ss <段起> -t <段长> -i v.mp4 -vf 'fps=1/2,crop=iw*0.86:ih*0.72:iw*0.07:ih*0.06,scale=620:-1,tile=4x4' -frames:v 1 p1_card.jpg
+   ```
+   一段 30 秒出 1 张就够，让 vision 逐格照抄「画面中央卡片上的文字，不要概括」。提示词常分 3–4 张卡片连续翻页，拼图只读到前半段就把 `-ss` 起点往后延 10–20 秒再出一张补齐。
+3. **拼图里的小数字/数量会读错，落定前必须截高清单帧复核**：实测拼图把卡片上的「3 个任务」读成「5 个任务」、把「返工次数 / 额度消耗」串行。对含数字或短句的那一格截原分辨率单帧（`ffmpeg -v error -y -ss <t> -i v.mp4 -frames:v 1 -q:v 2 hi.jpg`）单独送 vision 照抄；口播字幕数字与卡片数字冲突时以卡片高清单帧为准，台账可两个都记。
+4. **口播给例子、卡片给原文**：五段提示词各配一个他本人的踩坑故事（APP 卡死查出每次消息全量重写、35 分钟功能审 22 次拖到 4 小时、10 元配音确认等于 3 万字、单文件 8 天改 190 次），台账分两栏落，聊天里给提示词原文 + 每条一句例子。
+5. 视频里点名的编排工具（如多 Agent 分工用的 Orca＝`stablyai/orca`）按常规回 GitHub API 核星数许可，台账注明「角色分工是作者自己的用法，不是工具内置」。
+6. 片尾的「五句话总结」常是一张整屏列表卡，抽 1 帧 1fps 就能读全，直接逐字抄进台账当原则清单。
 
 ## 步骤（顺序固定）
 
@@ -111,6 +126,7 @@ ffmpeg -v error -y -i v.mp4 -vf 'fps=1/2.2,crop=iw:ih*0.22:0:ih*0.70,scale=460:-
 - 个位数互动不要算比值：赞 3 / 藏 4 这种小样本，藏>赞、享>赞都是噪声、无统计意义，照实记数、不写「收藏率 133%」这类结论。分享率接近点赞率（如 0.85）在话题型短片上是真信号，但同样只在点赞上千时才当数。
 - 分享短链可能不是同一条内容：文案与短链实际标题对不上时如实标注、让用户确认，不擅自判定。
 - 抽帧读到的仓库地址与搜索结果对不上时，别把主流项目当成视频里那个：搜索常返回同类的星数最高项目，而视频里可能是小众 fork 或已删的仓库。`web_extract` 核仓库地址 404 时，台账标「fork 归属待确认」，只把可核的功能/版本/星数写成事实，不把猜的 owner 写进去。
+- **工具推广/宣传类短视频里的浏览器界面是画出来的 mock，仓库 URL、星数、页面布局都是假的，同一支片子里画面之间就会自相矛盾。** 实测一条：一格画着 `github.com/AgentReach/agent-reach` 和「125 stars」，另一格写 `Panniantong/Agent-Reach` 和「125.1K★」，真实仓库是 Panniantong/Agent-Reach、126,367 星。按**项目名**走 GitHub search / `GET /repos/<owner>/<repo>` 拿 `full_name` 和星数定案，画面里的 URL 只当线索；台账照记「视频画面 X → 查时 Y」，并注明画面内自相矛盾，别照画面对链接。
 - 图文笔记（`/note/<id>`）没有视频流，别去读 `video.currentSrc` 或 `performance` 里的 mp4；它是几张到十几张静态图，互动数据照读，要点可能只在图里、innerText 为空时逐图 `vision_analyze`。
 - **判未登录态别只看「登录」两个字**：页面导航栏常驻「登录」入口、评论区写「请先登录后发表评论」，但标题、时长、赞评藏享数字照样渲染出来了——这算读到了，照常落台账，别因为看到登录入口就退 TikHub。真正的未登录是：标题/数字全空、只剩「加载中」/「视频数据加载中」、`document.title` 为空或只是个 emoji。等 8–10 秒重读一次仍如此才改走 TikHub，别 reload 多轮。
 - **登录态页面读不出来时先判死、再退 TikHub，别反复等。** 页面停在「加载中」且 `comments --vid` 回来 `{"count": 0, "comments": []}` 时，「真的没评论」与「CLI 没取到数」同形——不能把 0 写进台账当事实。区分办法：页面正文正常渲染并明写「抢首评」或「暂无评论」（同时互动栏评论位是 0）时，0 就是真事实，照写不用退 TikHub。等 8–10 秒重读一次仍空白才改走 TikHub：`GET /api/v1/douyin/web/fetch_one_video?aweme_id=` 拿 `item_title` / `desc` / `author.follower_count` / `statistics`（含 `collect_count`），`fetch_video_comments?aweme_id=&cursor=0&count=20` 拿热评；两条都要 `-o` 落盘再 parse（见 `tikhub-douyin-endpoints.md` 的控制字符坑），台账抓取通道如实写「TikHub」，章节要点那一栏写「页面未取到」，不编。
@@ -119,11 +135,15 @@ ffmpeg -v error -y -i v.mp4 -vf 'fps=1/2.2,crop=iw:ih*0.22:0:ih*0.70,scale=460:-
 - **vision 读卡片上的小字会串句，只有名字/编号/数字能当事实。** 拼图里插件名、大数字、片尾对比（装前→装后）读得准，每条功能描述的小字常被重组成错的句子（半句截断、词序打乱）。台账把功能写成「视频称…」或改回 npm `description` / README 的说法，别把 vision 的转述当引文；「装之前 1,284,930 → 装之后 974,555」这类数字照抄并注明口径未说明。
 - **免登录 curl 通道对中等长度视频也走得通，不必先开浏览器登录态。** 132 秒视频照样能拿到 `_ROUTER_DATA` 全部互动数据、19 条评论、`play_addr` (playwm) 直链，`curl -sL -m 120 -A '<iPhone UA>' -e 'https://www.douyin.com/' -o v.mp4` 下到 8.6MB 完整 mp4。用户在车里/半夜甩链接时，先跑这条，成了就省掉浏览器那套。
 - **口播里的项目成绩回官方 API 核，不照抄。** 视频说「XX 突破 N 万 Star」时：`curl -x http://127.0.0.1:7890 -A 'HermesArtArchive/1.0' https://api.github.com/repos/<owner>/<repo>` 读 `stargazers_count` / `forks_count` / `license.spdx_id` / `created_at`；owner/repo 不确定先用 web_search 定位。台账写「某日读：Star N、Fork M」，再和口播数字对照——核实到的比口播更值钱。录屏里的星数常是旧截图（实测视频画面 3.8k、当天 API 已 11 万），一律以 API 为准并在台账注明「视频画面显示 X，实际 Y」。
+- **口播里的部署/硬件要求回官方 docs 源文件核，再对宿主余量。** 官方文档就是仓库里的 md：`curl -sL https://raw.githubusercontent.com/<owner>/<repo>/main/docs/docs/install/requirements.md` 直接读原文（比抓渲染后的文档站快，不受 JS 影响；路径不对就 `search/repositories` 或看仓库目录猜 docs/ 下的 .md），逐条对视频说的内存/CPU/磁盘/数据库口径，台账写「与官方一致 / 不一致」。推自托管工具时顺手 `ssh <宿主> 'free -m; nproc; df -h /'` 看余量，把官方最低要求和实际剩余内存、磁盘并排写进台账「和我们」一行（如最低 6GB 内存而宿主只剩 6.1GB、盘剩 71G 装不下 200G 级库），给「能不能装、缺什么」的判断。
 - **口播自称「某人作品贡献者 / 提交 N 次没被采纳」用 PR 搜索核。** `search/issues?q=repo:<owner>/<repo>+author:<login>+is:pr` 加 `+is:open` / `+is:merged` / `+is:closed` 各取 `total_count`，台账写「共 N 个 PR，开 X / 关 Y / 合并 0」；0 merged 就不在仓库 contributors 列表，自称「最大贡献者」照实标注「自称，无 PR 进主干」，但 PR 数可能比口播更多——不因身份自称就否掉整条。账号（login）怎么定：视频作者→项目 NOTICE/README/PR 里点名的维护者账号，再对照 GitHub 用户主页的姓名/bio 坐实。
 - **口播说「永久开源」先读 LICENSE / NOTICE / README，不是看标签。** 「源码公开」＋ PolyForm Noncommercial 这类＝非商用许可，**不属于 OSI 开源**；常见形态是历史提交保持 MIT、新加部分限非商用（NOTICE.md 会明说哪部分适用哪个许可）。同时读 README 的收费口径：是否要求登录作者自家账号、按积分计费、无需自备 API key——这决定「开源免费自托管」成不成立。跨平台也要看 README 表格：macOS 完整、Windows/Linux 常只是命令行预览，评论区问安装包就是旁证。
 - **GitHub 搜索 API 不带 token 会很快 429/rate limit，且限流响应体 `total_count` 是 null 不是数字。** 用 `<本机凭据文件>` 加 `-H 'Authorization: Bearer <token>'` 再调；解析 JSON 后用 `json.load(..., strict=False)`（描述里有控制字符），并先判 `d.get('message')` 为空再信 `total_count`，否则会把限流当成「0 条结果」。
 - **许可类文件是真源，仓库描述只是门面。** 描述写「源码公开，新增部分限非商用」、license API 返回 `NOASSERTION` 时，去读 `NOTICE.md` / `LICENSE` / `LICENSES/` 拿准确说法（哪些提交按 MIT、哪些按非商用、商业授权怎么申请），台账按它写。
 - **视频说「完整清单在评论区置顶」时，置顶常常并不存在。** `douyin comments --all` 拉到的全部评论里找不到那条清单、只有作者一句「我发过，沉底了」时，别卡在评论区也别编：名字清单回登录态页面的章节要点里读（分层列名很常见），台账写「视频称清单在置顶，实际评论无此条」，抓取通道照实写章节要点。
 - **口播的「累计 N 万 Star」用逐个仓库实读星数累加核对，并注明口径。** 一屏 15 个工具时先按章节要点里的名字映射到 owner/repo，逐个 `GET /repos/...` 拿 `stargazers_count` 与 `license`，再求和与口播数字比；同名多仓（如 `bytedance/UI-TARS` 与 `bytedance/UI-TARS-desktop`）会让总数差三四万星，台账要写清按哪个口径算、合计多少，别只写「对得上」。章节要点里的项目名常被同音写错（Immich 写成 lmmich），拼写对不上的先用 GitHub search 按星数/描述对回真仓库再记。改过名的仓库 API 会回 301（Open Interpreter 迁到 `openinterpreter/openinterpreter`），curl 加 `-L` 并记最终 `full_name`。
+- **联络图 4x4 会漏条目：视频自称「N 点」而格子里只数出 N-1 条时，别按缺条写台账。** 抽帧间隔落在文字切换中间，某条卡片可能整格没被采到（实测「部署前留心 4 点」16 格里只出现 3 条，第 4 条只在切换前后某一秒出现）。用 `ffmpeg -v error -y -i v.mp4 -vf 'fps=1,scale=720:-1' t_%02d.jpg` 出逐秒帧，按时间段找到那张卡片单帧送 vision 补齐，补齐后再逐条核官方文档。
 - **免登录 `statistics` 可能整块是 0，登录态页面的点赞位也可能只渲染一个「赞」字没有数字。** 实测 `digg_count/comment_count/collect_count/play_count` 全 0 而 `share_count` 有数，同时登录态页面互动栏显示「赞 / 抢首评 / 收藏 / 1」。这时台账照实写「赞 页面未显示 / 评 0 / 藏 1 / 享 1」，**不写 0 也不自己填**；`抢首评` 就是评论为 0 的坐实。
 - **评论 API 返回 `"comments": null` 不是空数组**（`status_code.StatusCode: 0`），与「真没评论」同形——判法同上：看页面是否明写「抢首评 / 暂无评论」，别把 null 当抓取失败，也别当评论数未知去退 TikHub。
+- **`_ROUTER_DATA` 里 `author.follower_count` 常是 null，而 `author.signature` 里的「粉丝692427262」这类数字是粉丝 QQ 群号，不是粉丝数。** 台账写「粉丝未取到」，别把群号当粉丝数填进去。
+- **`desc` 可能只有 hashtag、没有正文标题**（如 `#玩机 #玩机技巧 #安卓`）：这时内容全在画面里，直接抽帧读屏，台账照实记「正文仅 hashtag」，别当数据缺失。

@@ -74,6 +74,8 @@ metadata:
 ## 看 Mac 端 DSH 正在干什么（桌面 App 会话）
 - 桌面 App 的会话按 workspace 分目录：`~/.dsh/sessions/--Users-xuanbo-Documents-deepseek-harness-default-workspace--/session-*/session.v4.jsonl.zstd`（不是 `--Users-xuanbo--`）；`find ~/.dsh/sessions -name '*.zstd' -newermt "..."` 找最新一份，mtime 在涨就是在跑。
 - 解压：`ssh mac cat <file> > /tmp/x.zst`，容器里用带 `zstandard` 的 python（`/opt/data/apps/dycap/.venv/bin/python`，缺就 pip install zstandard）流式读；每行一条 JSON，看 `type` 是 `tool/call`、`tool/result`、`job/registered`、`job/settled`，最后几条就是它刚在干嘛、卡在哪个命令上。
+- 也可以不落地直接读：把 python 脚本从 stdin 喂给 `ssh mac 'python3 -' <<'EOF'`，Mac 自带 python3 有 `zstandard`（Mac 没有 zstd 命令行）。必须 `ZstdDecompressor().stream_reader(fh, read_across_frames=True).read(N)` 一次性取字节再解码；直接 `for l in stream_reader(...)` 会抛 `io.UnsupportedOperation`。
+- 追「这是啥时候派的任务 / 任务原话是什么」：会话文件首行是 `{"type":"session","createdAt":<毫秒>}`，紧接的 `agent/inbox/spliced` 行的 `inserted[].content[].text` 就是下发的任务书原文。先看 `cronjob_manage list` / `/opt/data/cron/jobs.json` 里那条播报任务的 `created_at`（盯梢任务一般和派单同一时刻建），再按时间到 Mac 对应 workspace 的 `~/.dsh/sessions/--Users-xuanbo-Documents-deepseek-harness-default-workspace--/` 找当时新建的会话目录，读首行与 spliced 原文即可定时间、定内容。
 - 它 curl 下载返 `http=000` / 超时就说明外网不通，别等它重试；Mac 侧代理见 `mac-remote-app-provisioning`。
 
 ## 验证口径

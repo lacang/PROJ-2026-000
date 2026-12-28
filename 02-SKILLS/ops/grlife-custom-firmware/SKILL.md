@@ -66,6 +66,7 @@ GRLife 用 Cloudflare Turnstile 守三个动作：**发邮箱验证码、构建�
 
 - 无线同步是**相机自己**通过家里 Wi-Fi 把 JPEG/DNG 传到 Mac/Windows 共享文件夹（SMB）、NAS、FTP 或 WebDAV 服务器，支持 GR IV / GR III / GR IIIx，不用手机、App、数据线和读卡机。三种触发：立即同步、拍摄间隙同步（拍完几秒自动传）、关机前同步（后两种是 BETA）；已传过的跳过，断点续传。GR III 只支持 WPA2 且每次开机要在相机菜单里手动开「无线 LAN」（约 2 MB/s），GR IV 支持 WPA2/WPA3（约 4 MB/s）。从 v2.10.0 起每次升版都要重刷整套固件，只换 `GRLPRO.GRP` 不够。
 - **它只把文件写进电脑/NAS 的文件夹，不会进手机相册**。用户明确表态「如果只是作为文件传到电脑上，那就没大用」——给用户推这类方案前先确认终点是**手机系统相册的指定相册**，否则别拿无线同步当答案。
+- **AirDrop 传图（GRLife Pro 2.20.0 起，GR III / IIIx；GR IV 自 2.19.0）**：相机自己开 AirDrop 把 JPEG 发给附近 iPhone/iPad/Mac，接收方不用装 App、不连相机热点，设「所有人 10 分钟」点接受即可。相机按 OK 进 GRLife Pro → 功能页 AirDrop，打开约 30 秒；◀▶ 换照片、▲▼ 选设备、OK 发、MENU 退；Fn 切约 1500px / 750px / 原图。限制：只 JPEG（RAW/视频不行）、只 2.4GHz、不能插 USB；页面开着时相机 Wi-Fi/蓝牙暂停、GR WORLD 断开、相机不会自动关机；传 Mac 可能不显示 Delivered。**这是目前唯一把照片直接送进手机系统相册的路**（SMB/WebDAV/无线同步只落电脑文件夹，用户说过那样没大用）。GR III/IIIx 升到 2.20.0 要重建并重刷整套固件；2.20.1 只改 GR IV，GR III/IIIx 无需更新。
 - 自动进手机相册是手机 App 那条路：GR Snap（iOS，可设连上相机自动下载，下载后自动整理进系统相册的「GR Snap」相册）、GR Lover（iOS，边拍边传/关机关机传图）、官方 GR WORLD（手动导入，可归档到相册）。安卓侧有 USB 线接相机自动复制到手机相册的第三方 App，但要一直带着手机。
 
 ## 构建定制固件（顺序固定）

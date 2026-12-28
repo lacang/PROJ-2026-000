@@ -30,6 +30,9 @@ metadata:
 - Hermes `text_to_speech` 当前 provider（工具返回里带 provider 字段，之前是 `piper-cn`，用户嫌难听）。
 - edge-tts：`/opt/data/apps/tts-edge/.venv/bin/edge-tts --file <txt> --voice zh-CN-XiaoxiaoNeural --write-media <out.mp3>`。实测 `zh-CN-XiaoxiaoNeural`、`zh-CN-XiaoyiNeural` 可用，输出 24kHz 单声道 mp3（soundfile 能直接读）；`zh-CN-XiaohanNeural`、`zh-CN-XiaomengNeural` 输出 0 字节，别用。
 - 豆包/火山语音 key 在 `<本机凭据文件>`（不外传）。ARK 的 `/api/v3/audio/speech` 探测 404，语音走豆包语音接口，不是 ARK 推理接口。
+- **豆包语音合成 3.0 现成能用，先用它出试听再谈本地**：`POST https://voice.cn-beijing.volces.com/api/v3/text-to-speech/<voice_id>/streaming`，头 `X-Api-Key`，体 `{"text":"…","model_id":"doubao-seed-tts-3.0","output_format":{"format":"mp3","sample_rate":24000}}`，返回 JSONL 里的 base64 音频直接拼成 mp3。只认 3.0 音色：知性女声3.0=`multi_female_zhixingnv_v3_uranus_bigtts`、温柔小雅3.0=`multi_female_wenrouxiaoya_v3_uranus_bigtts`、温柔淑女3.0=`multi_female_wenroushunv_v3_uranus_bigtts`。用这把 key 直接打接口就能验开通，不用登控制台、不用验证码（完整接口与 Seeduplex 实时语音见 `volcengine-ark-usage` 技能）。
+- **坑：3.0 请求体别带 `language_code` 和 `voice_settings.instructions`**——区域接口会回 `event:error` / `validation_error` / `invalid_parameters`（`Unsupported language_code "zh-CN" in this region`），一字节音频都不给。生产 `server.py` 的 v3 payload 只有 `text / model_id / enable_subtitle:false / output_format{format:mp3,sample_rate:24000,bit_rate:64000}`，照它写；返回 JSONL 里 `event:audio` 拼 base64、`event:final` 且 reason=CLOSED 才算完整。
+- **试听交付走 `hermes send` 附件**：`hermes send --to weixin:<owner_id> "说明文字\nMEDIA:/abs/a.mp3\nMEDIA:/abs/b.mp3"`（一条消息可带多行 MEDIA:，owner id 从 `hermes send --list weixin --json` 取）。mp3 不能靠聊天里的 MEDIA 内联（只支持图片），别只给服务器路径让机主自己找。
 - 本地环境：`/opt/data/tools/cosyvoice-venv`（python3.13，torch 2.16.0+cpu，voxcpm、soundfile、numpy），模型放 `/opt/data/tools/models/`；pip 走清华源。
 
 ## 本地模型实测（CPU / 16GB）
