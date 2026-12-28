@@ -39,6 +39,7 @@ cd ~/.dsh/profiles/desktop && "/Applications/DeepSeek Harness.app/Contents/Resou
 （Mac 的 web profile 同法换 `--profile web`。）
 
 ## 坑
+- 插件市场页面（dsh-plugin 社区市场）「系统诊断」三条通道全红 / 收录 0 款不一定是本机网络：先看 `~/.dsh/profiles/<profile>/hub.log` 有没有 `diagnostics.done` 记录，再按 `dsh-plugin-management` 的「插件市场系统诊断」节复查。
 - **服务器不设 `DSH_HOME=<本机凭据文件>` 会把插件装到 `/opt/data/home/.dsh/profiles/web`（HOME=/opt/data/home），并报 `ERR_PNPM_UNEXPECTED_STORE`（v10 vs v11 store）**。那个目录是废弃副本，别去修它；设对 DSH_HOME 后 48 秒装完。
 - github 源插件走 `github:` 前缀；pnpm 可能提示 allowBuilds，按它打印的 key 加到 profile 的 `pnpm-workspace.yaml` 再跑。
 - 装完 `package.json` dependencies 和 `dsh.profile.bundles` 里都应有该包；`node_modules/<pkg>` 存在。

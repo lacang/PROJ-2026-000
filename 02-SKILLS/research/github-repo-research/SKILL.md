@@ -43,6 +43,15 @@ curl -s -H "Authorization: Bearer $TOK" -H 'Accept: application/vnd.github+json'
 
 **UGC（短视频字幕/截图/弹幕）里的项目名会拼错：`search/repositories?q=<名> in:name` 返回 `total_count=0` 时，先 `search/repositories?q=<名>&sort=stars&per_page=5` 看头几名，按星数量级和 description 对回真名（`pingodotgg/t3code` → `pingdotgg/t3code`、`theyysidev/openui` → `thesysdev/openui`），或 web_search 这个名字找正确拼写和 owner，再回 GitHub 搜，别判定「仓库不存在」。视频把 `SkillSpector` 写成 `SkillSpecter`（少一个 c），直接搜零结果，`web_search("<名> GitHub AI agent")` 一下就带出正确名与 owner。高重名项目一定要先拿到 `full_name` 再下结论；台账里把视频拼写和真名都记上。
 
+**查某个仓库这两天的新分支 / 新 PR（私有仓库）时，本地 clone 和 code search 都不可靠，走分支列表 API。**
+
+- 本地 clone 的 origin 是 `https://github.com/...` 且没带 token，`git fetch origin` 报 `Invalid username or token`，本地分支停在旧提交；不能据本地分支列表判断「没有新分支」。
+- `GET /search/code?q=repo:<o>/<r> <词>` 对私有仓库返回 `total_count=0`（未建索引），0 不是「不存在」；全球搜能出结果不代表能搜自己的私有仓。
+- 列全量分支用 `GET /repos/<o>/<r>/branches?per_page=100&page=N`，再对每个候选 `GET /commits/<sha>` 取 `committedDate` + 首行标题，在 Python 里按日期倒序排。GraphQL `refs(first:100, refPrefix:"refs/heads/", orderBy:{field:TAG_COMMIT_DATE})` 回来的不是时间序，别信它的顺序。
+- 看分支改了什么：`GET /repos/<o>/<r>/compare/<base>...<head>` 取 `ahead_by` 与 `files`；读分支里的文件用 `curl -H "Accept: application/vnd.github.raw" "https://api.github.com/repos/<o>/<r>/contents/<path>?ref=<branch>" -o 文件`。
+- PR 状态：`GET /repos/<o>/<r>/pulls/<n>` 看 `state / merged / mergeable_state / head.ref / base.ref`；PR body 里出现 `<!-- CURSOR_AGENT_PR_BODY_BEGIN -->` 这类标记说明是外部 agent 代提交的，body 常写明「先给工程负责人审」这类前置条件。
+- 语音转文字把「天枢」写成「天书」；他口中的「天枢」指过多个东西：lacang/nexus（Nexus iOS）、lacang/nexus-dsh（Nexus-DSH）、天枢公司指挥台（Hermes 看板上的多智能体调度）、以及第三方 Primordial-Order/Tianshu-harness。别抓到一个就交差：先把相关仓库的分支按提交日期排出来，挑近两天有新分支或 PR 的那个；同时只读查 `/opt/data/kanban.db` 的 tasks 表（created_by、tenant、workspace_path）看有没有对应的派活记录来印证是哪套在跑。
+
 ## 二、必守的两条命令形态
 
 **`-o 文件`，不要管道回读。** `terminal()` 的 stdout 约 20KB 截断，直接 curl 到 stdout 会切在 JSON 中间，`json.loads` 报 `Expecting ',' delimiter` 或 `Invalid control character`。必须落盘再用 `json.load(open(fn))` 解析。这一步没有绕过方法，别试纠正字符串转义。

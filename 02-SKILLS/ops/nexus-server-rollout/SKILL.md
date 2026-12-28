@@ -17,6 +17,7 @@ metadata:
 ## When to Use
 
 - 用户发来「天枢 Nexus Build N 全量部署与生产验收」或 Nexus 服务端升级/发布/回滚任务，点名私库 lacang/nexus 的冻结提交与 scripts/nexus_build*.sh。
+- 用户说「在手机 APP 里把模型给我配好」（语音转写常成「天书」＝ 天枢）→ 走「给手机 App 加模型供应商（providers API）」节，别去动 Hermes config.yaml。
 - 要改 Nexus 的运行时配置、语音、SideStore 源或排查它上线后的问题。
 - 用户说「我在手机 APP 上给你发了那事，你同步去接一下」或提到 Dot 会话发来的 Nexus 接线/验收任务。
 
@@ -38,6 +39,17 @@ metadata:
 - 先看现役：`/opt/data/config.yaml` 的 `providers` / `runtime_provider` / `default_model`（ark → `key_cmd: cat <本机凭据文件>`）；DSH 看 `~/.dsh/profiles/<profile>/cordis.patch.yml` 里的 `llm-pi-ai` 与 `agent-default-model`（Mac 端 `ssh mac`）。
 - Nexus 自己的模型目录在 `prototype/.state/providers.json`：`providers.deepseek` 预设仍是 DeepSeek 官方 `https://api.deepseek.com/v1`（旧线），`providers.doubao` 才是火山方舟 `https://ark.cn-beijing.volces.com/api/v3`，`providers.hunyuan` 是 TokenHub；预设与 key 文件表在 `prototype/providers_api.py` 的 `PRESETS` / `PRESET_KEY_FILES`。用户说把 DeepSeek 换线时，这几处逐一对齐，别只改 Hermes config 就交差。
 - 只列差异和建议改法，不擅动生产配置：同一轮里另一路可能正在写 Nexus 状态文件。
+
+## 给手机 App 加模型供应商（providers API）
+
+用户说「把某家 API 配好，我手机上 App 就能用」（语音转写的「天书」＝ 天枢 Nexus App）＝ 往 Nexus 的供应商表里加一条 OpenAI 兼容 provider，手机 App 的模型选择器读的就是它。
+
+- 落盘在 `/opt/data/nexus/prototype/.state/providers.json`，但运行中的服务把 store 缓存在内存，**直接改文件不生效**，必须走 HTTP API（写完即 `_persist()`）。
+- 登录：`POST http://127.0.0.1:3095/api/login` body `{"password": <cat <本机凭据文件>>}` → `{"ok":true,"csrf":"<hex>"}` + cookie。写请求（POST/PATCH/DELETE）必须带 cookie 和 `x-nexus-csrf` 头，缺了返 403 `csrf_failed`；csrf 从登录响应取。用 Python `urllib` + `HTTPCookieProcessor` 或 curl `-c/-b` 一把跑完。
+- 新建：`POST /api/providers`，body `{"id":"maxapi","name":"MaxAPI 中转","base_url":"https://maxapi.vip/v1","api_key":"sk-...","models":[...35 个...],"selected_model":"gpt-6.3-astra"}`。`id` 只能小写字母数字 `_` `-`、2–32 位，不能撞预设（`deepseek/hunyuan/doubao/openai/grok`）；不传会自动生成 `custom-<hex>`。`base_url` 写到 `/v1` 为止（服务自己拼 `/models`）。`models` 从上游 `/v1/models` 拷全列表。
+- 验证：`POST /api/providers/<pid>/test` → `{"ok":true,"latency_ms":…,"models":[…]}`；`POST /api/providers/<pid>/sync-models` 刷新列表；`GET /api/providers` 核 `configured=true`、`test.ok=true`、模型数、`selected_model`。改已有 provider 用 `PATCH /api/providers/<pid>`（改 api_key/base_url 会清 test 缓存）。
+- 手机 App 重开/刷新模型列表就能选，不用重启 Nexus 进程。配完回话写清：供应商名、模型数、默认选了什么、测试延迟，以及「刷新 App 就能选」。
+- 密钥只从 `/opt/data/.<site>_key` 原样读到请求体里，不回显在工具输出或聊天里（Hermes 正文会把 `sk-` 长串打码，发用户走 txt 附件）。
 
 ## 标准流程
 
@@ -89,6 +101,7 @@ metadata:
 
 - **语音密钥文件绑定**：nexus-runtime.env 只写 `NEXUS_DOUBAO_SPEECH_KEY_FILE=<本机凭据文件>`（不复制 key，不改权限）；loader 的 `bind_verified_speech` 用它覆盖 NEXUS_TTS_KEY/NEXUS_DUPLEX_KEY、写死 `NEXUS_TTS_RESOURCE=doubao-seed-tts-3.0`、三款授权音色白名单、默认音色（旧 speaker 不在名单里时回落知性女声）、`NEXUS_DUPLEX_ENABLED=1`。`nexus_runtime.py --state .state --check` 的 configured_sources 里 `NEXUS_TTS_KEY: owner_only_speech_file` 即绑定成功。文件不是 owner-only 时语音整条 fail closed（文字保留），别放宽权限；旧 tts.env 的 NEXUS_TTS_KEY/SPEAKER 可留着，会被覆盖。
 - **三款试听**：`python scripts/doubao-voice-audition.py --key-file <本机凭据文件> --output-dir /opt/data/nexus-voice-auditions --confirm-three-samples`。候选自带脚本的 payload 带 `language_code` 会被接口拒（见 `chinese-tts-voice-selection`），本地去掉该字段与 voice_settings 才出 mp3；产物 + receipt.json 在 `/opt/data/nexus-voice-auditions/<run>/`，用 `hermes send --to weixin:<id> "说明\nMEDIA:<abs>.mp3"` 发给机主选。
+- **共享连接器 + 自动共享协议 v3**：授权文件 `prototype/.state/shared_capability_grants.json`（0600）放 `github_repos`、`mcp_tools`（stdio：server/tool/read_only/transport/command/argv/arguments/env_keys）、`trusted_skills`（name 为 `分类/技能名` + SKILL.md sha256）、`auto_context_ids`；只放精确只读条目。GitHub 连接器还要求 `nexus-runtime.env` 里有 `GITHUB_TOKEN`（值复用 `<本机凭据文件>`，600）。`auto_context_ids` 必须从 `GET api/nexus/shared-capabilities` 原样拷完整 64 位 hex，别用打印时截断过的副本。`bm_man` 可授权，`bm_list`（必填 project）与 `bm_search` 在最小 env 下契约不匹配，别放进去。体检 `GH_TOKEN=… python prototype/connector_readiness.py --state-dir <state>` 与跨模型实测口径见 `references/live-acceptance-probes.md`「共享连接器与自动共享协议 v3」节；接口回 `automatic_scope_version:3` 只算前置条件，要有两个不同模型真调同一只读工具、`shared-connectors` 的 `model_success_count` 增长才算接通。
 - **接线探针** `scripts/nexus_build44_wiring_probe.py --base https://<服务器IP>:8082/nexus/ --password-file <本机凭据文件>`：查 remote_config / 共享库 / knowledge_directory / project_inventory / premium_voices / global_search / tasks / diagnostics。`remaining_live_gates: ok=false` 是预期（真机/设备项），其余要全绿。
   - `knowledge_directory` 503：设 `NEXUS_BASIC_MEMORY_ROOT` 为真实 Basic Memory 项目目录——从 `<本机凭据文件>-memory/config.json` 的 `projects` 取（`vault` = `/opt/data/workspace` 有内容；`main` 的 `/opt/data/basic-memory` 是空目录，别用它冒充接通）。只读，别设 `NEXUS_BASIC_MEMORY_WRITE=1`。
   - `project_inventory` mapped=0：`python scripts/nexus_import_github_inventory.py --state-dir <state>` 先 dry-run（应见 35 仓/12 映射/6 新项目/8 待确认），核对后 `NEXUS_GITHUB_TOKEN_FILE=<本机凭据文件> ... --apply`；再把 `NEXUS_GITHUB_PROJECT_MAP` / `NEXUS_GITHUB_REPO_INVENTORY` / `NEXUS_GITHUB_TOKEN_FILE` 写进 nexus-runtime.env（前两个指向 `.state/github-project-map.json`、`.state/github-repo-inventory.json`，均 600）。改完 env 要重启 Nexus 进程才加载。
@@ -96,7 +109,7 @@ metadata:
   1. 备份：`tar czf prototype-code.tar.gz --exclude=.state --exclude=__pycache__ prototype`、scripts+releases tar、`git diff > uncommitted.patch`、`.state` 的 env/json 副本。
   2. python shutil 把候选 `prototype/` 与 `scripts/` 同步进生产（排除 `.state`/`__pycache__`，删掉候选里没有的旧文件）——容器没 rsync。
   3. `git clean -fd prototype && git checkout -f <候选 sha>`：probe 的 `checkout_revision` 要求 git HEAD == expected-commit 且工作树干净；不先 clean 会被同步进来的未跟踪新文件挡住 checkout。只 clean prototype，别动 `results/` 等其它未跟踪目录。
-  4. **checkout 会把 `releases/version.json`、`source.json` 退回候选仓库里的旧版本**（候选分支常不带当前发布元数据）——切完必须重跑 coordinate_release + publish_ipa 把发布源指回当前 build，否则 SideStore 源倒退。顺序：`bash scripts/nexus_coordinate_release.sh <repo> <state> <branch> <sha> lacang/nexus-ci <ci_sha> <run_id> <artifact_id> <artifact_name> <zip_sha> <ipa_sha> <ver> <build> com.tianshu.nexus`（14 个位置参数照抄 build 脚本 stage 分支字面值，直跑可绕开 NEXUS_STATE_DIR 污染单测）→ `NEXUS_PUBLIC_BASE=https://<服务器IP>:8082/nexus bash scripts/publish_ipa.sh <stage>/Nexus-<ver>-<build>.ipa <ver> '<notes>' --build <build>` → `bash scripts/nexus_build44.sh probe` 全绿（带 --expected-version/build）。
+  4. **checkout 会把 `releases/version.json`、`source.json` 退回候选仓库里的旧版本**（候选分支常不带当前发布元数据）——有本 build 的新 IPA 时必须重跑 coordinate_release + publish_ipa；本次没出新包（CI 还在排队）就直接从备份把 `releases/source.json`、`version.json` 拷回（发布源保持当前 build），probe 的 `checkout_revision` 只查 prototype 模块干净。有包时的顺序：`bash scripts/nexus_coordinate_release.sh <repo> <state> <branch> <sha> lacang/nexus-ci <ci_sha> <run_id> <artifact_id> <artifact_name> <zip_sha> <ipa_sha> <ver> <build> com.tianshu.nexus`（14 个位置参数照抄 build 脚本 stage 分支字面值，直跑可绕开 NEXUS_STATE_DIR 污染单测）→ `NEXUS_PUBLIC_BASE=https://<服务器IP>:8082/nexus bash scripts/publish_ipa.sh <stage>/Nexus-<ver>-<build>.ipa <ver> '<notes>' --build <build>` → `bash scripts/nexus_build44.sh probe` 全绿（带 --expected-version/build）。
 - **git 授权走 env，不写 .git/config**：`TOK=$(cat <本机凭据文件>); GH_TOKEN="$TOK" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.https://x-access-token:$TOK@github.com/.insteadOf" GIT_CONFIG_VALUE_0="https://github.com/" <git/脚本>`。两个都要：`credential.helper` 只读 `GH_TOKEN`，没设时报 `Invalid username or token`；只有 insteadOf 也会被空 helper 顶掉。`gh` 命令同样 `GH_TOKEN=$(cat <本机凭据文件>)` 即可用（仓库 origin 是 SSH、容器无 key）。容器没 unzip，CI artifact zip 用 python zipfile 解。
 
 ## 坑（绑步骤）

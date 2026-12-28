@@ -192,6 +192,15 @@ Tailscale 生成 auth key 的实测要点：
 
 腾讯云轻量服务器的具体接口、指标名和账单字段见 `references/tencent-cloud-console.md`。
 
+## browser_exec（本机 harness 浏览器）小抄
+
+- **`js()` 返回的是 Python 值，不是 JS 值**：字符串切片写 `s[:n]`，别写 `.slice(0,n)`——Python str 没有 slice，一写就 AttributeError 把整个调用炸断、前面刚填的表单白填。`.slice()` 只能出现在传给 js() 的 JS 表达式字符串里。
+- `new_tab` 报 `FileNotFoundError`（harness socket 不在）时，先 `ensure_real_tab()` 再 `new_tab()` 就好，不是站的问题。
+- 读剪贴板：`js("navigator.clipboard.readText()")` 常报 `Document is not focused`。先 `cdp('Page.bringToFront')` + `cdp('Browser.grantPermissions', permissions=['clipboardReadWrite'], origin='https://…')`，再 `cdp('Runtime.evaluate', expression='navigator.clipboard.readText()', awaitPromise=True, userGesture=True, returnByValue=True)`。
+- 抓页面自己发的请求（含 Authorization 头）：改 `window.fetch` 常抓不到（SPA 走 XHR/axios 或早绑了原始 fetch）；改 `XMLHttpRequest.prototype.open/setRequestHeader/send` 记 URL/头/body 才稳。hook 只对装之后发出的请求生效，装完要再点一次触发。
+- 图形验证码：`document.images` 里找 `naturalWidth===240` 那张，取 `src` 的 data URL base64 存 png → vision_analyze 读字符 → 填进去（React 受控输入用原生 setter + `input` 事件）。
+- 页面内容空白但 HTTP 200：SPA 还在渲染或路由未命中，等 3–5 秒/重新 goto 再读；别直接判站点挂了。
+
 ## 安全边界
 
 - 不全量导出 cookie、不读钥匙串、不改密码、不收密码。

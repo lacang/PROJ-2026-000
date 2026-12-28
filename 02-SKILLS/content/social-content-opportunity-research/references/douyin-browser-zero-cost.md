@@ -42,6 +42,8 @@ topic: 不花 TikHub 费用，从用户自己的登录态页面读全一条抖�
 - 再回 `api.github.com/repos/<owner>/<repo>` 拿 `stargazers_count` / `pushed_at` / `license.spdx_id`（仓库 URL 从 npm 的 `repository.url` 拿，别自己猜）。
 - 台账用一张小表按「包 / 版本 / 仓库 / 星 / 周下载 / 许可」落四人一组的插件，最省字也最好核。
 - **先说清插件是给哪个运行时用的。** 视频讲 DSH（DeepSeek Harness）插件时，我们的底座是 Hermes，这类插件装不到 Hermes 上；回复第一句就点明「这是 DSH 的，不是我们这套」，再给四个的功能和核到的数字，最后问要不要在跑 DSH 的那台装一个——别写成「我们也能装」。
+- **「这个插件/Skill 我们能不能装」看 README 的支持 agent 列表 + 机制三件套（钩子 / MCP / 自带 skill）。** 列表里没有 Hermes 就是自动拦截那层接不上；只有 MCP server 能接也没用，省上下文的大头在 agent 的 PreToolUse 钩子里，少了钩子只剩手动调用的工具。README 的安装块要看清是「npm 包」还是「该 agent 自己的插件市场命令」，以及它是否要求登录作者账号。
+- **许可写 ELv2 之类要照实写「source-available，非 OSI 开源」。** `license.spdx_id` 回 `NOASSERTION` 时读 LICENSE 头几行：Elastic License 2.0 是「免费自用、不得当托管服务对外卖、不得绕 license key」。同类仓库常同时挂一个收费托管服务（Gateway / Memory，账号+订阅），台账把「插件本体免费」和「托管服务收费」分开写，别合起来说「免费」。
 
 ## 日榜 / 清单类视频：文案自带仓库清单，按组核星数
 
@@ -51,9 +53,10 @@ topic: 不花 TikHub 费用，从用户自己的登录态页面读全一条抖�
 2. 仍然抽一次联络图（`fps=1/6,scale=420:-1,tile=2x2` 出 2–4 张），因为**画面才有分组主题和中文外号**（「让AI干活更靠谱」「管家里的事」这类小节标题、每个仓库的一句话定位、片尾的「今日最值得试」）。纯看 desc 只能得到裸仓库名，台账记不成「按什么分组」。
 3. 逐个 `GET https://api.github.com/repos/<owner>/<repo>`（带 `<本机凭据文件>`）拿 `stargazers_count` / `forks_count` / `license.spdx_id` / `created_at` / `pushed_at` / `description`，台账写成「视频画面 X → 查时 Y」两列，视频里的星数一定是旧数。**owner 名 404 是常态，不是仓库不存在**：hash 风格的 owner（`pingodotgg` / `theyysidev` / `kali0321` 这类）vision 读错、画面和 desc 互相不一致都会 404；拿 `search/repositories?q=<名>&sort=stars` 对回真名（`pingdotgg/t3code`、`thesysdev/openui`、`kalil0321/reverse-api-engineer`），台账写「视频写作 X，实为 Y」。desc 里的写法比画面可信，但最终以 API 的 `full_name` 为准。
    - 同一 owner 的另一个仓库、或前一天台账已核过的仓库（红榜常与前一期重叠）直接写「同 158 期 / 与昨日 dsh-TUI 同一作者」，不重查不重写。
+   - 同一个日更号的期次会隔天连发：开查前先 `grep` 台账里的作者名/抖音号，把前一期整条找出来——作者资料（抖音号、粉丝、AI 声明）原样复用，重叠仓库逐条标「同 台账 NNN」，只对新仓库调 API；中间漏掉的期次照实写「第 N 期未收到」，别把两期并成一条。
    - 作者主页 `https://www.iesdouyin.com/share/user/<sec_uid>` 拿不到 `follower_count`（反爬），台账写「粉丝未取到」，别估。
    - 视频自称的「前 11 单日 +N★」是它自己抓的 trending 快照，不逐个复核，台账标「未核日增」。
-4. `license.spdx_id` 返回 `NOASSERTION` 时再调 `/repos/<owner>/<repo>/license` 读 `license.name`（实测苹果研究仓返回 `Other`、`LICENSE`），台账写「非标准许可（Other）」，别写成 MIT 也别笼统写「开源许可」。
+4. `license.spdx_id` 返回 `NOASSERTION` 时再调 `/repos/<owner>/<repo>/license` 读 `license.name`（实测苹果研究仓返回 `Other`、`LICENSE`），台账写「非标准许可（Other）」，别写成 MIT 也别笼统写「开源许可」；`license` 字段为 `null` 且 `/license` 也返回空 `license` ＝ 仓库根本没放许可证文件，台账写「仓库未声明许可证」，别归到 NOASSERTION/Other 里，更别写成 MIT。
 5. 判断落点：这类日更搬运号的仓库都是真实存在的，但账号本身是批量产出（作者声明「内容由 AI 生成」、粉丝两位数、评 0 藏 1），**不是评测**。给爸爸的结论按「哪个和我们现在这套沾边」点名一两个（如新闻雷达对情报采集管道、DSH 插件对我们 Hermes 装不上），其余一句「与现有栈无关」带过，别逐条吹。
 
 ## 本机 ASR 跑不了时：裁底部字幕带拼图读全片
@@ -68,6 +71,7 @@ ffmpeg -v error -y -i v.mp4 -vf 'fps=1/2.2,crop=iw:ih*0.22:0:ih*0.70,scale=460:-
 - 裁切位置要按实际分辨率调：720×960（3:4）的视频底部字幕在 `ih*0.70` 起、高 `0.22*ih` 这一带；1280×720（16:9）横屏在 `ih*0.76` 起、高 `ih*0.18`，`fps=1/2.2,crop=iw:ih*0.18:0:ih*0.76,scale=640:-1,tile=4x4` 每张盖约 35 秒，5 分 47 秒视频 10 张读完；9:16 竖屏先抽一帧看字幕在哪再定 y 偏移，别照抄常量。
 - 裁带拼图比整帧拼图小得多、字更大，整帧 4x4/480px 超时的素材，裁带 4x4/460px 通常一次就过；同一素材连续两次 vision 超时就停手换法，别切更小图耗轮次。
 - 字幕是按句切的，2.2 秒一帧会有重复帧、偶有空格，按时间顺序去重再顺成通稿；口播里被截半句的地方用相邻两帧拼。
+- **30 秒以内的纯口播别上 FunASR，字幕带拼图就够了，而且采样要密：`fps=1/0.5`。** 1.2 秒一帧会整条跳过短字幕（一句话只停留 1 秒左右），0.5 秒一帧 25–30 秒只出 3 张 4x4、3 次 vision 读全，比 ASR 的模型加载省得多。片尾固定是抖音的「账号搜索引导页」（黑底、头像+抖音号），后几格发黑/没字幕是它，不是漏抓，往前翻到最后一帧有字幕的格就是全文结尾；ffprobe 时长比 `video.duration` 多出的 3–4 秒也是这个尾页。
 - 跑后台 ASR 后**先 tail 一眼日志**（`tail -3 asr.log`）再等输出文件：`ModuleNotFoundError` 这类会在几秒内出现在日志里，不看日志就会白等几分钟还当它在跑。
 
 ## 「N 段提示词 / N 条原则」类视频：提示词在卡片上，按章节截中心区 + 高清单帧核数字
@@ -132,6 +136,8 @@ ffmpeg -v error -y -i v.mp4 -vf 'fps=1/2.2,crop=iw:ih*0.22:0:ih*0.70,scale=460:-
 - **登录态页面读不出来时先判死、再退 TikHub，别反复等。** 页面停在「加载中」且 `comments --vid` 回来 `{"count": 0, "comments": []}` 时，「真的没评论」与「CLI 没取到数」同形——不能把 0 写进台账当事实。区分办法：页面正文正常渲染并明写「抢首评」或「暂无评论」（同时互动栏评论位是 0）时，0 就是真事实，照写不用退 TikHub。等 8–10 秒重读一次仍空白才改走 TikHub：`GET /api/v1/douyin/web/fetch_one_video?aweme_id=` 拿 `item_title` / `desc` / `author.follower_count` / `statistics`（含 `collect_count`），`fetch_video_comments?aweme_id=&cursor=0&count=20` 拿热评；两条都要 `-o` 落盘再 parse（见 `tikhub-douyin-endpoints.md` 的控制字符坑），台账抓取通道如实写「TikHub」，章节要点那一栏写「页面未取到」，不编。
 - **退 TikHub 后要抽帧时，直链从 detail.json 拿。** `data.aweme_detail.video.play_addr.url_list[0]`（共 3 个备用 CDN）配 `-A <桌面UA> -e https://www.douyin.com/` 直接 curl；该 CDN 常很慢，前台 180s 超时只下来几 MB 时**别从头重下**，用 `curl -C -` 断点续传再跑一轮就能补齐。部分下载的 mp4 也能 ffprobe 出总时长、也能出前面若干帧，先看前段已能拿到大意；要全片就续传后再抽。
 - **抽帧联络图 4x4、单帧 480px 宽，vision 能逐格读字幕**（字幕短句清晰可读）；画面里同时有竖排身份标和底部字幕时，让 vision 按从左到右、从上到下逐格报字幕，比笼统问「讲了什么」准。一张 4x4 拼图读 132 秒的口播/信息卡视频一次就够，`fps=1/8` 即可，不必先切帧。
+- **画面水印里的作者昵称/抖音号会被 vision 读成另一个名字**（实测把「老陈嘿嚼」读成「老陈聊潮」）：作者昵称与抖音号一律取 `_ROUTER_DATA` 的 `author.nickname` / `author.unique_id`，画面水印只用来校对，别把读出来的名字当作者名写进台账。
+- **商品卡/清单类穿搭视频（「原版 → 平替」逐件对照）**：46 秒、6 组对照，一张 `fps=1/3,scale=440:-1,tile=4x4` 联络图就能读完 16 格（每格上半原片截帧、下半品牌+品名+售价+双语字幕），片尾最后一两格是搜索引导页不算漏。**品牌名/品名/价格这类小字必须逐条截原分辨率单帧复核**（`ffmpeg -v error -y -ss <t> -i v.mp4 -frames:v 1 -q:v 2 hi.jpg`），拼图会把生僻字读错，实测「暮棕查卡靴」被读成「暮棕壹卡靴」。这种视频的数据判断看比值：收藏率远高于转发率＝资料型清单（存起来当购物对照），不是社交货币型；作者签名挂商务微信的就是带货号。
 - **vision 读卡片上的小字会串句，只有名字/编号/数字能当事实。** 拼图里插件名、大数字、片尾对比（装前→装后）读得准，每条功能描述的小字常被重组成错的句子（半句截断、词序打乱）。台账把功能写成「视频称…」或改回 npm `description` / README 的说法，别把 vision 的转述当引文；「装之前 1,284,930 → 装之后 974,555」这类数字照抄并注明口径未说明。
 - **免登录 curl 通道对中等长度视频也走得通，不必先开浏览器登录态。** 132 秒视频照样能拿到 `_ROUTER_DATA` 全部互动数据、19 条评论、`play_addr` (playwm) 直链，`curl -sL -m 120 -A '<iPhone UA>' -e 'https://www.douyin.com/' -o v.mp4` 下到 8.6MB 完整 mp4。用户在车里/半夜甩链接时，先跑这条，成了就省掉浏览器那套。
 - **口播里的项目成绩回官方 API 核，不照抄。** 视频说「XX 突破 N 万 Star」时：`curl -x http://127.0.0.1:7890 -A 'HermesArtArchive/1.0' https://api.github.com/repos/<owner>/<repo>` 读 `stargazers_count` / `forks_count` / `license.spdx_id` / `created_at`；owner/repo 不确定先用 web_search 定位。台账写「某日读：Star N、Fork M」，再和口播数字对照——核实到的比口播更值钱。录屏里的星数常是旧截图（实测视频画面 3.8k、当天 API 已 11 万），一律以 API 为准并在台账注明「视频画面显示 X，实际 Y」。

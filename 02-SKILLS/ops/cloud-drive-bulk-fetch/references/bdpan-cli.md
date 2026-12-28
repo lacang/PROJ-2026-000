@@ -132,6 +132,7 @@ ok = r.get("errno") == 0 or all(x.get("errno") == 0 for x in r.get("info") or []
 
 ## 坑
 
+- **容器里 bdpan 不在 PATH 上**：装在 `/opt/data/home/.local/bin/bdpan`（wrapper + `bdpan.real`），先 `export PATH=/opt/data/home/.local/bin:$PATH`。跑前先 `bdpan whoami --json --no-check-update` 看 `authenticated: true`，已登录就直接用，不用重走设备码；每次调用带上 `--agentname hermes --session-input '<用户原话>' --session-id '<时间戳-随机>' --auth-flow cli --skill-name baidu-drive --skill-version 1.7.8`，同一会话后续加 `--auth-confirmed`。
 - **第二个参数是文件路径，不是目录。** `bdpan download <远端> /dir` 而 `/dir` 已存在时，它先下到 `/dir.part`，下满后 `rename` 失败，报「本地文件不可写: rename ...: file exists」，**并把 `.part` 一起删掉**——几个小时和几十 GB 白跑。永远传 `目录/文件名.扩展名`，上级目录先 `mkdir -p`。
 - 官方 CLI 的授权范围是 `/apps/bdpan/`（相对路径都落在这里），写绝对路径要确认权限。
 - 转存会占**用户自己的网盘空间**，几十 GB 起步，先 `bdpan quota` 确认再动手，下完立刻删。

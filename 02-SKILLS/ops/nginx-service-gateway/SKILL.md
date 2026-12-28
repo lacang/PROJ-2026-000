@@ -21,6 +21,7 @@ metadata:
 - 要把 `/xxx/` 路径指到某个上游，且交付的链接必须「点开就能看」
 - 用户要求「密码口令全关闭，前端放一个解锁」
 - 「买台境外服务器挂域名」「这个需要备案吗」「两台机器之间怎么同步」——分工与备案判据见 `references/cross-border-hosting.md`
+- 「把这个网页改成中文 / 改页面文案」但上游是只读镜像、不愿改打包产物 —— 先查自带 i18n，再用 nginx `sub_filter` 注入，见 `references/html-inject-localization.md`
 - 「要不要买域名」「免费证书行不行」「自己用需要 HTTPS 吗」——取舍与签发路径见 `references/self-host-entry-tls.md`
 
 ## 铁律
@@ -269,6 +270,14 @@ ss -lntp | grep -E ':80|:443'      # 0.0.0.0:80 = 全网可达，不是内网
 2. **不收口也行**：口令设长 + 登录失败限速（fail2ban），并明说「扫站脚本拿到 401 通常就走了」——这是判断，不是保证。
 
 两条都不做也要把风险说成一句话、不打折：「家用网络里被截的概率不高，不必为此特意改」。既不要拿安全逼他花钱，也不要假称已经安全。
+
+## 反代页面改中文 / 注入小脚本（不改上游）
+
+- **先查上游自带的 i18n。** 在静态目录 `assets/*.js` 里 grep `localStorage`、`locale`、`中文`：很多 SPA 已带多语言包（Hermes dashboard 用 `localStorage['hermes-locale']`，bundle 里已有 `zh` 简体中文），只要把默认值写成 `zh` 就全站中文，不要去重写文案。
+- **可以用 nginx `sub_filter` 注入一段脚本**：`sub_filter '</head>' '<script src="/<前缀>/zh.js"></script></head>';`。sub_filter 默认只对 `text/html` 生效，**不要再写 `sub_filter_types text/html`**（重复 MIME 会告警）；上游若 gzip，必须加 `proxy_set_header Accept-Encoding "";` 否则匹配不到。
+- 注入脚本放 **nginx worker 可读的目录**（`/var/www/xxx/` 755，文件 644）+ `location = /<前缀>/zh.js { alias ...; }` 直出。放 `/opt/...` 下 750 权限的目录会 403；而且 403 的 nginx 错误页也会被 sub_filter 注入脚本——看见注入不代表脚本取得到。
+- 脚本职责按页型分：SPA 只需写 localStorage 默认语言 + 改标题；服务端渲染的登录页用 DOM 词典逐字替换（含 JS 事后写进 `.form-error` 的错误文案，要 MutationObserver）。
+- 验收：带 Basic Auth 的 curl 看登录页与登录后的 index.html 都含 `zh.js`，再单独 curl 脚本本身 200。完整配方（Hermes dashboard 实例、回滚）见 `references/html-inject-localization.md`。
 
 ## 坑
 

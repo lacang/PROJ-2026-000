@@ -13,7 +13,7 @@ metadata:
 # DSH 插件管理（多端安装 / 卸载 / 升级）
 
 ## When to Use
-用户要把某个 DSH 插件装到「每一个 DSH」/ 指定某台 DSH 上、卸载、升级，排查「装了没反应」，或要把一条任务交给 DSH 的 Super-agent（脚本派活，见下文），或要查服务器/Mac 两端 Super-agent 的进度与成果。
+用户要把某个 DSH 插件装到「每一个 DSH」/ 指定某台 DSH 上、卸载、升级，排查「装了没反应」，或要把一条任务交给 DSH 的 Super-agent（脚本派活，见下文），或要查服务器/Mac 两端 Super-agent 的进度与成果，或用户只说「服务器上多智能体调度的工具」问它现在什么情况。
 
 ## 实例盘点（这台环境）
 - 服务器容器（DSH 0.2.2-rc.5）：`DSH_HOME=<本机凭据文件>`，profiles：`web`（`dsh web` 3080 在跑，主目标）、`headless`（微信 `/dsh`）、`acp`、`sdk`、`sdk-minimal`、`c152-feiyu-lab`（dsh-feiyu 网关，无 web UI）。
@@ -44,6 +44,16 @@ cd ~/.dsh/profiles/desktop && "/Applications/DeepSeek Harness.app/Contents/Resou
 
 ## 卸载 / 升级
 `dsh plugin --profile <p> remove <包名>`；升级 `add <包名>@latest`（桌面端会用「旧插件不兼容」整体拒装，见 `dsh-mobile-app-connect` 里 dsh-mobile 那节）。
+
+## 插件市场「系统诊断」通道全红 / 市场 0 收录（dsh-plugin 社区市场）
+
+用户发来「插件市场-系统诊断」三条通道（npm 源、github.com、目录站点）全红的截图时，先分清红是**谁**测出来的，别一上来修网络。
+
+- 这是社区市场插件 `dsh-plugin`（v2.x，dsh-plugin.org，23000+ 收录），不是 `dshmarket`（dshmarket.com）；两个插件装着各有一个市场入口，别混。
+- 它的诊断是**宿主机 DSH 服务端**跑的：`POST /dsh-plugin-hub/diagnostics`（NDJSON 流），服务端 spawn `curl`/`git` 探测；每次跑完 `appendLog` 在 `~/.dsh/profiles/<profile>/hub.log` 写一条 `category:"diagnostics", event:"diagnostics.done"`。**hub.log 一条诊断记录都没有 = 诊断请求没走到这台 profile 的 DSH 服务**（App 侧没发出/没到、或连的是别的 host/profile）；先把这一点钉死再查网络。有记录且 3/3 不可达才是本机网络/代理。
+- **别用裸 curl 打诊断端点**：`requireTrustedPost` 只认同源 + 登录 cookie，返 `unauthorized` 或 403 `untrusted origin` —— 这是鉴权，不是通道不可达。
+- 本机复测用 App 自带 node 直接 import `node_modules/dsh-plugin/lib/services/probe.js` 跑 `probeUrl`/`gitLsRemote`/`systemProxy`（`env -i HOME=... PATH=/usr/bin:/bin:/usr/sbin:/sbin`），三条全 `ok:true` 就证明宿主机通道没问题，问题在请求到达服务之前。
+- 探的三条 URL、代理解析顺序（settings.proxy → macOS `scutil --proxy` → env → 直连）、`hub-settings.json` 字段和 6 秒超时阈值见 `references/plugin-market-diagnostics.md`。
 
 ## 常见插件
 - `github:TianzeLuo/dsh-super-agent`（Super-agent 超级智能体，0.19.0）：Router/Worker 两层代理 + 任务看板，要求 DSH >= 0.2.1、Node >= 22.5，web profile 类可用；重启后左栏出现 **Super-agent**。
@@ -84,7 +94,10 @@ cd ~/.dsh/profiles/desktop && "/Applications/DeepSeek Harness.app/Contents/Resou
 
 用户问「两端超级智能体进度」时，两端查法不同，别只查服务器。
 
+- **用户说「服务器上装的多智能体调度工具」没点名时，默认指 DSH 的 Super-agent**（Router 派活 + 多个 Worker，一个工作单元对应任务看板里的 task）；同一 web profile 还装过 `@nanmicoder/dsh-agent-teams`（captain/members/tasks 团队式多智能体，数据在 `<本机凭据文件>-teams`）。两者都是容器内 DSH web（3080）的插件，不是 systemd 服务也不是 docker 容器：先看 `<本机凭据文件>/profiles/web/package.json` 的 `dependencies` 确认装了什么，别先去翻宿主机 systemd/docker/端口，那里没东西。
 - **服务器端**（容器内，带 cookie）：`GET /api/super-agent/status` 读 `snapshot.router.status`（running/idle）、`snapshot.counts.tasks`（queued/starting/working/failed/idle）、失败任务看 status=failed 的 title；`snapshot.tasks[].lastReport` **只有 reason/at、没有正文**，要结论预览得打 `GET /api/super-agent/ui/activity?limit=N` 的 `lastReport.preview`。顶层 `lastError` 常是历史残留（如 `the Worker is already running task tsk_…`），不能当现行卡点。
 - **任务状态 `idle` ≈ 已完成待命**，不是没开始；还有没有活只看 counts（working/queued/starting > 0）。
+- **状态回包很大**（带全部 `snapshot.tasks`，一百多条就过万字符）：capture 进变量再 `json.loads` 会因输出被截断报 `JSONDecodeError: Expecting ',' delimiter`。先 `curl -s -b cj.txt -o /tmp/sa_status.json http://127.0.0.1:3080/api/super-agent/status` 落盘，再 `json.load(open(...))` 过滤，只打印 counts、按时间倒排的几条和失败条。
+- **`counts.tasks.failed` 不等于有活没做完**：Router 重派的任务标题带「（重派）」「换模型重试」，按 title 找对应的成功条（idle + completed）再判；要报的是没有对应重派条的 failed，或 working/queued 长期 > 0。
 - **Mac 端**（桌面版 DSH，容器够不到它的 HTTP API）：直接读它的数据文件 `~/Library/Application Support/dsh-super-agent/workspace/.dsh/super-agent/journal.jsonl`（同行目录 `router.json` 有 sessionId；`workspace/.dsh/instances.json` 是实例表，`workspace/.dsh/super-agent.topics.json` 存 topic 目标）。一行一事件，事件类型键是 **`t`** 不是 `type`：`task.created`（`task.title`）、`task.updated`（`patch.status` + ms 时间戳 `at`）、`task.reported`（`report.reason` completed/error + `report.text` 完整结论）、`trigger.*`/`batch.*` 是 Router 批次。
 - Mac 端任务状态会长期停在 `working`（报告回来了 Router 也没改），**判断停没停看最后事件时间**：journal 最后事件和 mtime 跟现在差几小时就是已停手等指令；「最近在干什么」= 按 task.updated/reported 时间倒排最近 5 条 title。
