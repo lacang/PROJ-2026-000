@@ -151,3 +151,7 @@ metadata:
 
 - **自动化只用服务器自有浏览器**：签到、验证码、巡检在服务器自备 Chromium（有头/无头可切）里跑，不许改主人的 Mac 浏览器、ClashX 旁路或系统代理，也不借用他正在用的窗口。缺浏览器自己装。
 - 遇 Cloudflare Turnstile 卡住，先查代理链路是否把 challenges.cloudflare.com 转到不通的节点；在服务器侧解决，别就地改用户设备配置。
+- **Turnstile / hCaptcha 的验证框是跨进程 iframe（OOPIF），主文档 `document.querySelectorAll('iframe')` 和 `Page.getFrameTree` 都看不到它。** 找它用 `Target.getTargets`（`type == 'iframe'`）或 `DOM.getDocument(pierce=True)` 递归 `shadowRoots`，再 `DOM.getBoxModel` 取屏幕坐标来点（点击后看是否发起了对 challenges.cloudflare.com 的新请求，以此确认点击生效）。要读它内部文字/状态（如标题 `Checking your Browser…`），`Target.attachToTarget {flatten:true}` 拿 sessionId 后带 sessionId 发 `Runtime.evaluate`。
+- **主文档上 `Emulation.setUserAgentOverride` 不会传给 OOPIF 子帧**：iframe 里 `navigator.userAgent` 仍是 `HeadlessChrome/x`。要改就在该 iframe 的 session 上单独设一次。
+- **headless Chrome 默认没有 WebGL**（控制台报 `Automatic fallback to software WebGL has been deprecated`）：加 `--enable-unsafe-swiftshader` 才有 SwiftShader 渲染器，人机验证依赖它做指纹。
+- **headless Chrome 上 Turnstile 未打通**：能渲染出复选框、点击会发请求，但一直停在 `Checking your Browser…` / `Verifying...`，`cf-turnstile-response` 始终为空（改 UA、WebGL、`--disable-dev-shm-usage` 都没过）；站点自带的 hCaptcha 备选是拖拽配对题（需视觉解）。这条路别对用户报成功，卡住就说明卡在哪、试过哪些参数。

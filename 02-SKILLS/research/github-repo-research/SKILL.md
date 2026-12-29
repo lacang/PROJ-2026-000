@@ -51,6 +51,8 @@ curl -s -H "Authorization: Bearer $TOK" -H 'Accept: application/vnd.github+json'
 - 看分支改了什么：`GET /repos/<o>/<r>/compare/<base>...<head>` 取 `ahead_by` 与 `files`；读分支里的文件用 `curl -H "Accept: application/vnd.github.raw" "https://api.github.com/repos/<o>/<r>/contents/<path>?ref=<branch>" -o 文件`。
 - PR 状态：`GET /repos/<o>/<r>/pulls/<n>` 看 `state / merged / mergeable_state / head.ref / base.ref`；PR body 里出现 `<!-- CURSOR_AGENT_PR_BODY_BEGIN -->` 这类标记说明是外部 agent 代提交的，body 常写明「先给工程负责人审」这类前置条件。
 - 语音转文字把「天枢」写成「天书」；他口中的「天枢」指过多个东西：lacang/nexus（Nexus iOS）、lacang/nexus-dsh（Nexus-DSH）、天枢公司指挥台（Hermes 看板上的多智能体调度）、以及第三方 Primordial-Order/Tianshu-harness。别抓到一个就交差：先把相关仓库的分支按提交日期排出来，挑近两天有新分支或 PR 的那个；同时只读查 `/opt/data/kanban.db` 的 tasks 表（created_by、tenant、workspace_path）看有没有对应的派活记录来印证是哪套在跑。
+- 他只给了带方向性的线索时，先穷举再答：把 lacang 名下所有仓库的 `branches` 与 `pulls?state=all` 全拉下来按日期排，再逐个比对，别报一条就交差；一次没对上就扩大范围，禁止回一句「你给个线索」把活推回去。
+  - 出处：2026-12-29 03:20 找「服务器上的多智能体调度工具」，第一次猜成 DSH Super-agent，第二次只报了 nexus-dsh 的 PR#1，两轮都被否。
 
 ## 二、必守的两条命令形态
 
