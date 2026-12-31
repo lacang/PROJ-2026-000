@@ -144,6 +144,32 @@ for ln in lines[-80:]:
 
 回话口径：先给判断（「会快一点，但不多 / 不划算」），再给三条数字（当前峰值并发、子任务时长、瓶颈是什么），最后点费用——同一 key 并发提高会限流且用量变大，钱花得更多。别只讲「并行能提速」的抽象道理。
 
+## 按天复盘：DSH 今天/昨天干了什么、花了多少 token
+
+用户问「DSH 今天/昨天都干了什么」「它审出来的东西好吗、花了多少资源」时，按天枚举会话即可，不必现查它自己。
+
+**今天/昨天干了什么（三行脚本）**
+
+1. 按 mtime 圈出当天的会话文件：`find <本机凭据文件>/sessions -name 'session.v4.jsonl.zstd' -newermt "YYYY-MM-DD 00:00" ! -newermt "<次日> 00:00" -printf '%TH:%TM %p\n' | sort`。
+2. 解压取首条 `user/message`（或 `data.content` 里的第一段文本）当该会话的任务标题；`from compression import zstd` 是 Hermes 3.14 标准库，容器里没有 zstd 命令行也没有 python `zstandard`。
+3. 按任务标题归组给用户 3–6 条人话要点。**先剔掉自己派去查证的那条会话**（首条消息就是自己写的任务书、且 slug 在 `--opt-data--` 下），别把它算成 DSH 的活；同一时段在跑的 cron（photo-vault、探测脚本）不是 DSH 干的。
+
+**每个会话花了多少 token（权威来源是 projcache，不是会话文件）**
+
+- 会话 jsonl 里没有 usage 字段；用量在 `<本机凭据文件>/storages/session_projcache/sessions/<sid>.json` 的 `record.rows.tokenUsage.val.totals`：`uncachedInputTokens` / `cacheReadTokens` / `outputTokens`（`sessionStats.val` 另给 `steps`、`llmMs`、`turns`）。
+- 部分 projcache 文件无权读（PermissionError）——逐文件 try/except 跳过，别让一条坏文件中断统计。
+- sid 与 mtime 对应：会话目录名可能是 `<uuid>` 也可能是 `session-<uuid>`，两边都 `replace('session-','')` 再比。
+- 按天汇总：昨天全天 41 个会话约 5.3 亿 token（未缓存输入 643 万、缓存读 5.2 亿、输出 213 万）；审计那一段（下午到晚上 32 个会话）约 5 亿 token 占 95%，最大单会话是 20:17 的总控（1.88 亿）。量级特征：缓存读占 98%，报「消耗大」时要点明是长上下文反复重发。
+- 成本只给估算并标口径：工作区 `06_Operations/API消耗与省钱.md` 记的是旧账单口径「每百万 token 约一毛」，按此折算 ≈ ¥50；缓存读实际更便宜，真数看火山后台。没查账单就说「估算」，不写「已扣费」。
+
+**「它审出来的东西好吗」——三查再给判断**
+
+1. **抽验一条具体结论**：报告里点名的 bug（字段名写错、条件恒真、缺判空）回源码 grep 一次，确认字段真写错了才算「是真问题」。
+2. **看交付形态**：报告是否落成 PR/Issue 回帖（`lacang/nexus` 的 issue/PR 列表、commit），后续有没有修复 PR 跟着 —— 有下游修复说明可落地。
+3. **看它自己标的缺口**：有没有把没做的（无真人测试、无设备只能静态、独立历表缺失）写「受阻/待核」，而不是硬凑。都标了就是守边界的证据。
+
+回话：先一句判断（扎实/一般/有问题），再三条证据（抽验的那条、交付链接、缺口清单），再报资源。不要只转述它的自评。
+
 ## 递进：从「只读盯」到「让它接着弄」
 
 用户先说「你盯着他，不要接手」，后又说「让 Deepseek 接着弄」——**后一条覆盖前一条**。改口后通过 GUI 把指令送进输入框（方法见 `mac-gui-remote-control` 的「往输入框送文字」）。递完话后确认三件套：输入框清空 + 新用户气泡 + 「深度求索中」状态；再盯会话 mtime 是否重新开始走。

@@ -54,6 +54,18 @@ metadata:
 3. 调 `skills_list(category='<category>')` 确认加载器真的看到全部技能（含 router），数量对得上。
 4. **拿一组真实输入跑完整条主流程，逐项核对输出自洽**：不只跑 `--help` 或 demo，要用真实样例走一遍到成品，看有没有哪段输出与输入事实相反或退成占位（表格/网格只覆盖部分取值时，边界值会静默回退到默认偏移，产出看似正常但错的句子）。查到的空洞写进 `评估.md` 的「实测发现」节，并回写技能 SKILL.md 的用法约束。
 
+## 五、市场型技能仓库（一个仓库几十到几百个 SKILL.md）
+
+上游是插件市场而不是单个技能包时（如 `cursor/plugins`：插件根有 `.cursor-plugin/plugin.json`，技能在 `<plugin>/skills/<name>/SKILL.md`，另有 `.claude-plugin/marketplace.json` 当市场清单；细节见 `references/cursor-plugin-marketplace.md`），按这个顺序：
+
+1. **浅克隆到常驻目录** `/opt/data/agent-skills/<repo>`（`git clone --depth 1`，几十 MB 量级），不要放 scratch；以后同步就 `git pull --ff-only`。
+2. **先数清楚再决定装什么**：`find . -name SKILL.md | wc -l`，再按插件统计。市场仓库里第三方目录多是 MCP 连接器、根本没有 SKILL.md（几百个目录里只有十几个带技能），只抽含 `SKILL.md` 的目录。
+3. **全量抽成统一目录 + 索引**：脚本 `/opt/data/scripts/cursor_skills_extract.py` 把每个 SKILL.md 所在目录整目录拷到 `/opt/data/agent-skills/cursor-skills/<slug>/`，解析 frontmatter（`name` / `description`，注意 `>-` 连续多行折叠写法），重名 slug 加序号，同时写 `INDEX.md`（slug/插件/名称/描述表）和 `INDEX.json`。抽到临时目录、写完再整体替换，别先删旧目录。
+4. **不要全量进 Hermes 索引**：每条 description 都会注入每轮系统提示（`skills.index_desc_limit` 已压到 60 字符），一次加 180 条等于每轮多上万字符。做法是 全量库落盘 + 一个路由技能（按关键词搜 `INDEX.md`，再读对应 `SKILL.md` 正文）+ 只把少数核心技能拷进 `/opt/data/skills/<category>/`。`config.yaml` 的 `skills.external_dirs` 能做只读共享，但同样进索引，不是省体积的手段。
+5. **市场仓库的 hooks / agents 不通用**：`plugin.json` 里的 `hooks`、`agents` 是 Cursor 的加载约定，Hermes 只认 `SKILL.md` 加 `name`/`description` frontmatter；正文里依赖 MCP 工具或 Cursor 专有命令的技能装进去只能当参考，别承诺能用。
+6. **多端共享**：Hermes 原生目录是 `/opt/data/skills/`；DSH 侧不是 SKILL.md 目录制（`.dsh` 下没有 skills 目录），要让 DSH / Mac 的 Codex 用上，走 AGENTS.md 指针 + 把索引和路由技能拷过去，别假设同一个目录会被所有 agent 扫描。已验证的接法：Hermes 装 `/opt/data/skills/<category>/` 后用 `/opt/hermes/bin/hermes skills list` 看 Source 列等于 category 名、grep 条数对得上即确认加载；DSH 在 `$DSH_HOME/AGENTS.md`（服务端 `<本机凭据文件>/AGENTS.md`，Mac `~/.dsh/AGENTS.md`，没有就新建）加指路条目；Mac Codex 把精选技能拷到 `~/.codex/skills/<category>/`、全量库拷到 `~/.agent-skills/<库名>/`，并在 `~/.codex/AGENTS.md` 加指路。容器里没有 rsync，跨机拷贝用 `tar -C 源目录 -czf - . | ssh mac 'mkdir -p 目标 && tar -C 目标 -xzf -'`。
+7. **定时同步**：同步脚本放 `/opt/data/scripts/`，用 cronjob_manage 建 `no_agent=true` 的脚本任务；`script` 参数只填文件名（相对 `/opt/data/scripts/`），填绝对路径会被拒。
+
 ## 四、留档
 
 - `manifest.json`：generated、来源、作者、installed_dir、total_skills、每包 role/prefix/skills/files/bytes、router、license。
@@ -72,3 +84,5 @@ metadata:
 - **装完不实跑 = 空洞没发现**：查表类技能包的网格往往缺 0/无/边界档位，退回默认偏移后仍输出正常格式的条文，只有拿真实输入逐项对事实才看得出；发现后把「哪些值不采用、以哪段结论为准」写成 SKILL.md 的硬规则。
 - **只要数量不看 description 体积 = 长期拖慢每轮上下文**：几十个英文长描述技能原样装进去，系统提示每轮多出上万字符；验收除了 `skills_list` 数量对得上，还要看 description 总长度（短中文一句），不是只看装了几条。
 - **只跑 `--kaoke`/`--kaoke-circuit` 不等于出了成品**：带子模式开关的脚本，子模式常只打印该段；完整成品要走主入口加命例卡/参数文件。
+- **根 AGENTS.md 是指向 vault 的软链**：`/opt/data/AGENTS.md` → `/opt/data/workspace/08_System/AGENTS.md`，改一处两处都变；同一条 patch 别连调两次，改完 grep 关键词计数确认只有一份。
+- **定时脚本路径写绝对路径会被拒**：cronjob_manage 的 `script` 只认相对 `/opt/data/scripts/` 的文件名。

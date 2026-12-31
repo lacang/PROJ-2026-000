@@ -28,8 +28,28 @@ metadata:
 - 对外：https://<服务器IP>:8082/nexus/（宿主 nginx stream ssl_preread 分流 8082 → 127.0.0.1:10443，LE IP 证书 nexus-ip，nexus-cert-maintain.timer 续期）；/dsh/ → 容器 3080，/hermes/ → 宿主 9119；SideStore 源 = releases/source.json。宿主 root@<服务器IP> 用 <SSH私钥路径>。
 - 生产仓库 /opt/data/nexus 有自己的 git 历史和未提交改动，先看 git status/diff，别覆盖或清理。
 
+## 生产分支快进升级（保留 .state，不跑 build 脚本）
+
+用户给「把 /opt/data/nexus 无损更新到 origin/<branch> 最新提交 <sha>」时，直接在生产检出快进，不克隆新目录也不走 build 脚本：
+
+1. 前置：`cd /opt/data/nexus && git status --porcelain` 必须为空；`git fetch origin <branch>`；`git checkout <branch> && git pull --ff-only origin <branch>`；`git rev-parse --short HEAD` 等于点名提交。
+2. 备份留证：kill 前先记 `.state/chat.db` 与 `.state/companion-media` 全量 sha256，再 `cp -a .state /opt/data/nexus-pre-runtime.<rand>/state`。
+3. 停：`pgrep -f '^(/usr/bin/|/bin/)?bash /opt/data/scripts/nexus_guard.sh$'` 必须只有 1 个，`kill -STOP` 挂起看护（不挂它会抢着拉起），`kill -TERM $(cat prototype/.state/nexus.pid)`，等进程真消失。
+4. 起：`cd prototype && ./run.sh`；run.sh 的 9 秒等待窗可能报 failed，随后 `curl /healthz` 200 即算起，别急回滚；`kill -CONT <guard>` 恢复看护。
+5. 验收：healthz 200、HEAD 相符、`sha256sum -c`（chat.db）与 companion-media diff 无变化；语音等业务接口逐项实测（三条音色 sample 都要 200 + audio/mpeg，ffprobe 认 MP3）。
+
+## 分支上的后端功能开发（不是发版）
+
+用户甩来「在 lacang/nexus 的某分支把后端几根线接通」这类任务时，交付是带验收测试的 PR，别直接改生产：
+
+- 在 /opt/data/nexus 下 `git fetch origin <branch>:refs/remotes/origin/<branch>`，再 `git worktree add -B work/<名字> /opt/data/cache/scratch/<dir> origin/<branch>` 建独立工作树。生产检出 /opt/data/nexus 和它的 .state 一律不动；测试只在工作树里跑 `PYTHONPATH=prototype /opt/hermes/.venv/bin/python -m unittest ...`。
+- 容器里 git 访问 github.com 可能因 DNS 被污染报 `GnuTLS handshake failed`（github.com 解析到 57.x 假 IP，api.github.com/codeload 正常）：起本地 CONNECT 代理把 github.com 指到 140.82.121.4:443，git 加 `-c http.proxy=http://127.0.0.1:8443` 即可 fetch/push；`gh api` 不受影响，PR 走 gh。
+- Hermes 运行时接法（工具注册表动态发现、MCP、记忆文件、宿主机 Docker 受控服务、持久后台任务、审批门禁与测试隔离）见 `references/hermes-runtime-bridge.md`。
+- 长开发在主会话里要边做边报：开工先回一句方案和预计时间，之后每隔几分钟给一行进度；主人说「停下来」立刻 kill 测试/后台进程，再报当前状态（分支、改了什么、测试到哪、有没有动线上）。别闷头连调二十多分钟工具才抬头。
+
 ## 手机 App 派来的活怎么接（Dot 会话）
 
+- 界面里的 Dot 不是另一个 AI，就是这个 Hermes 在 api_server 会话里的回复（`api_nexus_dot_<ts>_<hash>`，标题 `数字伴侣` 或 `Dot · …`）。用户贴 Dot 聊天截图问「他怎么这么说 / 为什么接那个模型」时，直接查该会话 messages、`session_model_usage` 与 `/opt/data/logs/errors.log`，别当成第三方来评价或夸口自己不一样。
 - 手机 App（天枢/Nexus，界面里叫 Dot）发来的任务不在微信会话里，而落在单独的 Hermes 会话 `api_nexus_dot_<ts>_<hash>`（source=api_server，标题 `Dot · …`）。用户说「我在手机 APP 上给你发了 X，你同步接一下」时去那里找：查 `/opt/data/state.db` 的 messages（`session_id LIKE 'api_nexus_dot%' ORDER BY id DESC`，或按时间窗筛 role='user'）或 session_search 该会话读最新消息。任务正文常被 App 截断，别指望结尾有完整参数，缺的部分从候选工作区 docs 里补。
 - 那个会话此刻往往就在改同一套 /opt/data/nexus 文件：先只读看它写到哪（git status、日志、probe JSON、.state 的 mtime），不要和它并发写同一批文件；要「同步接」就另起后台只读核验，回报已完成/未完成/失败清单，写生产留给在跑的那一路。
 - 用户的语音转写会把英文缩写换成别的字母（DS 变成 DSA 之类）：别照字面 grep 那个词。查 state.db 里最近几小时用户的对话，确认他刚改了什么（比如模型切线路），再按那个动作去对配置；自己的理解如果不是唯一可能，回话时写明「我按哪条来对」。可用 `python3 - <<'EOF'` 只读打开 `file:/opt/data/state.db?mode=ro`，按 id 区间连读 user/assistant 消息。
@@ -124,6 +144,11 @@ metadata:
 
 ## 坑（绑步骤）
 
+- **重启后看 healthz，别只看 run.sh 的退出话**：桥接导入 Hermes 注册表后首次启动可能超过 run.sh 的 30×0.3s 等待窗口，输出 `nexus failed to start` 但进程随后会起来；先 `curl /healthz`、看 `.state/nexus.log` 的 `Application startup complete` 再判断，别急着回滚。
+- **改 `.state/hermes-bridge.json` 会让此前所有 tested 回执作废**（策略 digest 变了）：先把策略定稿，再发起只读取证调用，最后读 `/api/nexus/hermes-capability` 汇报；宿主代理部署与取证细节见 `references/hermes-runtime-bridge.md`。
+- **github.com DNS 被污染 vs 慢网**：`git fetch` 报 `GnuTLS recv error`/`handshake failed`，但 `curl https://api.github.com` 正常、`getent hosts github.com` 给出 57.155.x 这类非 GitHub IP 时，不是限速也不是 token 问题；用本地 CONNECT 代理把 github.com 映射到 140.82.121.4:443 再 `git -c http.proxy=http://127.0.0.1:8443`。`-c http.version=HTTP/1.1` 治不了 DNS 污染。
+- **探针脚本走 Hermes venv 时 stdout 会被日志污染**：导入 `tools.schemas`/`tools.mcp` 会往 stdout/stderr 打 banner 和警告，JSON 解析会失败；脚本里先 `real_stdout=sys.stdout` 再 `sys.stdout=sys.stderr`，最终 JSON 只写回 real_stdout。
+- **模块在 import 时读 NEXUS_STATE_DIR/HERMES_HOME**：单测要在 import 之前设好 env（指向 temp 目录），否则 STATE 指向生产 `.state`；测提权门禁时用 `sys.modules["device_ops_api"]` 注入 `_elevation_guard` 桩，别真去解锁。
 - **步骤 1 GitHub 到容器约 16KB/s，整包 clone/fetch 会 early EOF**：走 `--filter=blob:none --depth=2` + 稀疏检出，只要几十到几百 KB 的树对象；还要整包就走 codeload tarball 后台下。逐文件下载时 raw.githubusercontent.com 的路径必须用 commit SHA，用 blob SHA 会返回 14 字节的 `404: Not Found` 占位文件，别把它当内容。
 - **步骤 3 包装脚本导出 NEXUS_STATE_DIR 会污染单测**（device_ops_api.STATE_DIR 读 env，旧 build 的 test_paths_relative_to_module 断言等于模块目录）。别改源码，也别指望包装脚本：直接跑 `bash scripts/nexus_coordinate_release.sh /opt/data/nexus /opt/data/nexus/prototype/.state <branch> <sha> lacang/nexus-ci <public_sha> <run_id> <artifact_id> <artifact_name> <zip_sha> <ipa_sha> <version> <build> com.tianshu.nexus`（14 个参数照抄 build 脚本 stage 分支里的字面值），它用 --state 参数、不读 env；先 `unset NEXUS_STATE_DIR` 并 `export NEXUS_RELEASE_STAGE_DIR=/opt/data/nexus-release-candidates`、`export GH_TOKEN=$(cat <本机凭据文件>)`。新 build 可能已删掉那个测试，但直跑 coordinate 永远安全。
 - **步骤 5 生产仓库 remote 是 SSH，容器没 key**：靠上面的 insteadOf + credential.helper 让脚本里的 `git fetch origin` 走 https；别把 token 写进 remote URL 或 .git/config。

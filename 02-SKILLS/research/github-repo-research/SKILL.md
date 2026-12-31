@@ -96,6 +96,8 @@ curl -sL 'https://raw.githubusercontent.com/<owner>/<repo>/HEAD/<path>' -o out.t
 - release 大文件同样加前缀；单次常在中途被掐，**用循环 `curl -sL -C - --retry 3 -m 900 -o <file>` 续传到预期字节数（对比 GitHub API 的 `assets[].size`）再解压**，不要第一次失败就换源或判不可用。
 - 本机国内镜像可替代通用发行包：Adoptium JDK 走 `https://mirrors.tuna.tsinghua.edu.cn/Adoptium/<major>/jdk/x64/linux/`（直连 200）。
 - `api.github.com` 若间歇 000，README/单文件仍可走 `raw.githubusercontent.com` 经 `http://127.0.0.1:7890`。
+- `web_extract` 后端配成 ddgs（只搜索不取正文）时会直接报错，别在它上面重试：GitHub 正文改用 `curl -s --proxy http://127.0.0.1:7890 https://api.github.com/...` / `raw.githubusercontent.com` 落盘，或直接 `git clone --depth 1`。
+- 若 `api.github.com` 正常而 `github.com` 解析到非 GitHub IP（DNS 污染）导致 `git fetch/push` 报 GnuTLS：起本地 CONNECT 代理把 github.com 指到真 IP（140.82.121.4:443），git 用 `-c http.proxy=http://127.0.0.1:8443`；gh-proxy 前缀只解决下载，不解决 git 协议，`http.version=HTTP/1.1` 也不解决。
 
 ## 三、验号：名字重合率高得离谱
 

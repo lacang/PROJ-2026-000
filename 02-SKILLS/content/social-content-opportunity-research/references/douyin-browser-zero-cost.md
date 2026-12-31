@@ -101,6 +101,15 @@ ffmpeg -v error -y -i v.mp4 -vf 'fps=1/2.2,crop=iw:ih*0.22:0:ih*0.70,scale=460:-
 4. 台账两栏写「视频说《X》→ 番茄实名《Y》」，笔名不同字也照记（视频写「临安」，实名「苓安」）；作者页常挂同书多个别名（关键词页 / 搜到的另一书名），一并注明「同书别名」。
 5. 简介对得上写「疑似对应」，对不上写「番茄未定位到对应书」，不硬凑。
 
+## 仓库已下架（404 / 账号被封）的核实通道
+
+视频推的开源项目可能发布几天就下架。判法固定四步，缺一步都别下结论：
+
+1. **判死**：`GET /repos/<o>/<r>` 回 404 时同时查 `GET /users/<owner>`（也 404＝账号被封或已改名，不是自己拼错）、`search/repositories?q=<名>`（0 条）、raw / releases / codeload / web.archive（全 404）。全 404＝仓库或账号已下架；只有 repo 404 而 user 正常＝仓库删了或改名。owner 拼写错的话先按「日榜」那节对回真名。
+2. **拿索引快照写「它当初是什么」**：web_search 仍会返回已删仓库的 README / package.json / release 正文以及当初的创建日期、许可、附件名（搜 `"<仓库名>"`、`"<owner>/<repo>"`、`"<附件名>.tgz"`、仓库名+关键词）。台账据此写「某日建仓 / MIT / Release 附件 xxx.tgz / README 自述：…」，状态写「已核实仓库已失效（原 MIT，快照核实）」——别写「查无此项目」，也别把快照说成现在还在。
+3. **评论区是旁证**：「GitHub搜不到了 / 好像404了 / 咋搜不到呀」常与「有没有投毒 / 有后门」同时出现；作者签名「文件群里取」＝只剩私域转传。这时判断直接写「原件已不可得，流传的包来源不可考，不建议捡」。
+4. **给同赛道还活着的替代**：GitHub search 按赛道关键词（`dsh jailbreak plugin`、`破甲`、`dsh-plugin`）找还在的仓库，各给一句星数+许可。DSH 破甲类实测活着的：ADWMC/helm-d（AGPL-3.0）、pugyy/dxkjailbreak（MIT）、superj0107/dsh-pojia、QINGFENGQVQ/dsh-apollo-armor、Minglink/dsh-infinite-gen-n、Water-Run/deepseek-harness-uncensored（DSHU）。这类一律只能装在 DSH 上、装不到 Hermes，回复第一句就要点明运行时归属。
+
 ## 步骤（顺序固定）
 
 1. **解析短链**：`new_tab('https://v.douyin.com/xxx/')` → `wait_for_load()` → `js('location.href')`。
