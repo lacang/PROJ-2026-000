@@ -1,5 +1,11 @@
 # 变更记录
 
+## 2027-01-01（技能同步）
+- 服务端共 **303** 项 Skill；本库 `02-SKILLS/` 含 305 个 `SKILL.md`（其中 5 个为历史遗留副本），当前版覆盖 294/303；9 项 `SKILL.md` 按公开政策暂缓更新（凭据展示、账号专属配置、未授权资源获取口径、私下情趣内容、内容审核规避、个人健康隐私、本机主机/令牌指引）
+- 本次同步 0 个新增文档、5 个变更文档；敏感拦截 0；公开政策暂缓 15 项（9 个 `SKILL.md` + 6 个参考文档）
+- 补记 2026-12-31 已入库的 `cursor-pack` 48 个 `SKILL.md`；本轮新增暂缓 `ops/dsh-go-host-connect` 及参考、`ops/apple-health-export-review`、`content/intimate-roleplay-writing/references/content-filter-channels.md`、`hermes-ops/hermes-runtime-diagnostics/references/content-moderation-routing.md`、`ops/maxapi-strong-model-short-tasks`、`ops/api-relay-station-evaluation`，不进入公开库
+- 记忆源 `MEMORY.md`、`USER.md` 有变化，待人工提炼更新 `00-CORE/`；同步器不自动推原文
+
 ## 2026-12-29（技能同步）
 - 服务端共 **253** 项 Skill；本库 `02-SKILLS/` 含 257 个 `SKILL.md`（其中 5 个为历史遗留副本），当前版覆盖 248/253；5 项 `SKILL.md` 按公开政策暂缓更新（凭据展示、账号专属配置、未授权资源获取口径、私下情趣内容）
 - 本次同步 435 个新增文档、12 个变更文档；敏感拦截 0；公开政策暂缓 8 项（5 个 `SKILL.md` + 3 个参考文档）
