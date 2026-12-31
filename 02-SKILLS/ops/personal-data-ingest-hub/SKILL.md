@@ -122,3 +122,4 @@ curl -sS -m 8 -x http://127.0.0.1:7893 -o /dev/null -w '%{http_code}\n' https://
 - `templates/ingest-server.py` — stdlib 接收端模板（改落盘子目录即可）
 - `references/health-auto-export.md` — Health Auto Export 配置、深链参数、周期/类型限制
 - `scripts/hae-deeplink.py` — 生成 HAE 自动化深链
+- 手动导出的 `export.xml` / `导出.zip` 的流式解析与年度速览见技能 `apple-health-export-review`

@@ -83,12 +83,16 @@ ffmpeg -y -loglevel warning \
 1. 抽音频：`ffmpeg -i out.flv -ac 1 -ar 16000 -vn out.mp3`，随后删 flv（除非用户要视频）。
    - **要视频就别删 flv，先转封装**：`ffmpeg -i out.flv -c copy -movflags +faststart full.mp4`——h264+aac 换容器零成本。25 分钟约 206 MB、19 分钟约 154 MB；100 MB 上下还能发，200 MB 级别指望微信能收。**交付时先发 12 MB 的 mp3（必定能发），mp4 只报服务器路径并主动补一句「要发我给你切片」**——不要停下来问「切片还是留服务器」，他不会答，直接给下一条指令。
    - **按精确时间码切片必须重编码**：`-c copy` 只从最近关键帧起，误差 1–2 秒，用户说「6:30 到 7:45」时对不上。用 `ffmpeg -ss 390 -t 75 -i full.mp4 -c:v libx264 -preset veryfast -crf 20 -c:a aac -b:a 128k -movflags +faststart clip.mp4`，75 秒约 17 MB；发之前 `ffprobe` 复核 `duration=75.000000`。
+   - **先看关键帧栅格，切点落在栅格上就不必重编码**：dyhub 录的 mp4 关键帧固定在偶数秒、每 2 秒一个（`ffprobe -v error -select_streams v -skip_frame nokey -show_entries frame=pts_time -of csv=p=0 -read_intervals 476%490 <file>` 可查）。把转场句边界往最近的偶数秒靠，直接 `ffmpeg -ss A -to B -i full.mp4 -c copy -avoid_negative_ts make_zero -movflags +faststart clip.mp4`：帧级精确、零重编码、码率不变（1 小时 490 MB，19 分钟约 156 MB）。话术边界本身是一句话，差 1 秒无所谓。
+   - **别随手重编码 `-crf 20` 存大文件**：540×960 直播源只有约 1.1 Mbps，crf 20 重编成 17 MB/分钟（19 分钟 330 MB），比原片大一倍还要多花几分钟；非要重编码就限码率 `-b:v 1100k -maxrate 1600k -bufsize 3200k`。
 2. 转写：走 `chinese-audio-transcription` 的 `scripts/asr_full.py`（Paraformer-large + vad，输出带 start/end 的 JSONL）。
+   - 全片转写每段固定 30 秒，只能把转场句粗定位到某 30 秒段。要定到秒：把命中那段前后各扩 30 秒，跑 `scripts/window_asr.py <音频> <起> <止> [...]`（VAD 上限 6 秒，模型只加载一次，多个窗口一次传完；60 秒窗口约 30 秒出结果），读出句子的绝对秒数，再取落在偶数秒关键帧上的点当切点。
 3. **按转场话切「趴」，不要死盯「教付款」**：分段点是主播自己的转场句——「炸新福利」「最后几单」「清库存」「咱就上车」收尾，「欢迎领导」「有请总监」开头。
    ```bash
    # scripts/live_paras.py 在 /opt/data/skills/content/chinese-audio-transcription/scripts/ 下（2026-11-21 复核存在）。用 /opt/data/tools/funasr-venv/bin/python 跑：读 JSONL，对「欢迎领导/有请总监/炸新福利/最后几单/清库存/上车」逐行匹配，打印 `[mm:ss] 命中词 文本前80字`。
    ```
    - **只认完整转场句，别认单独的词**。一小时的场次里「欢迎领导」作为称呼散落在讲品中能命中好几处；真正的开关是「让我们热烈掌声欢迎领导欢迎领导…」这种整句。数节点时逐个看上下文，命中词先粗筛、句子再定论。
+   - **开场句不只「欢迎领导」，换人＝换一遍**：这一遍的开场是「今天也是非常幸运，非常有幸邀请到了我们孙总／领导／总监来到直播间给大家炸福利，那让我们先用热烈掌声欢迎……」，上一遍收尾是「最后几单 / 清库存 / 大家下车了 / 所有的订单全部结单了」。`live_paras.py` 的固定词表在只叫「孙总／总监」的场次里一小时可能只命中 3–4 个节点；不够就把全片转写按时间顺读一遍找「邀请到…来到直播间」「热烈掌声欢迎」，再用 `window_asr.py` 定秒。
    - **同一场里第二次「欢迎领导」＝新一趴，不是这一趴的「二次开场」**。用户会直接反问「二次开场，那不就是两趴了吗？」——只要两次完整转场句之间存在，中间这段就是两趴，必须切开分别交付。
    - **「教付款」模板句（「点击下方小黄车…选择收货地址，下方选择付款方式」）在每趴开头 30 秒和收尾各出现一次**。所以拿「教付款→教付款」当一趴，会把两趴缝在一起；正确判据是这两个锚点之间有没有夹一次「欢迎领导」——夹了就是两趴。
    - **自查算术**：一趴约 16 分钟（实测 02:00→18:30→34:30 两段都是 16 分多），录制时长 ÷ 16 ≈ 应得趴数，对不上就是漏切或切重了。
@@ -165,7 +169,8 @@ GET  /api/v1/douyin/web/fetch_user_live_info_by_uid?uid=...                     
 用户说「录半小时，从里面剪出完整的一遍，循环点在哪找出来剪掉」时，先判直播形态，两种剪法完全不同：
 
 - **录播循环**（画面逐帧重复、布景/贴片整段硬切回开场）：才用下面的 aHash 找周期、剪一个完整周期。
-- **真人直播**（真人出镜讲解、布景和贴片全程不变、没有硬切回开场）：**画面级循环根本不存在**，主播讲的是话术循环。别用画面算法找「循环点」——要剪「完整一遍」走 `chinese-audio-transcription` §7 的 ASR 转写，按转场话／每趴开场的教付款句切一趴（约 16 分钟），这才是用户说的「重复的那一遍」。
+- **真人直播**（真人出镜讲解、布景和贴片全程不变、没有硬切回开场）：**画面级循环根本不存在**，主播讲的是话术循环。别用画面算法找「循环点」——要剪「完整一遍」做 ASR 转写，按转场话切一趴（实测 17–19 分钟），这才是用户说的「重复的那一遍」。
+- **一小时录像不是均匀的几遍**：中途进场的开头是上一遍的尾巴，结尾常被录断，一遍数＝数完整开场句。实测一小时只出 2 遍完整（19 分 06 秒 + 17 分 30 秒），首尾各一段残的。用户说「拆出来完整的一遍或者两遍，然后存好」＝切出全部完整的遍（1–2 遍），报清每遍起止时间码、时长、文件大小，并说明哪段没切、为什么。
 
 **判别办法**（抽帧算 aHash 后看距离随 lag 的曲线）：距离从 lag=1 起**单调上升、全程没有低谷**（实测 lag=1 距 0.10 → lag=450 距 0.29）就是真人直播，无循环；真录播会在某个 lag 处出现明显低谷。真人直播里自相关必然返回 lag=1（相邻帧因主播微动天然最像），得出「周期=2 秒」是假解，据此剪出的十几秒片段直接作废，不许交付。
 
@@ -177,6 +182,17 @@ GET  /api/v1/douyin/web/fetch_user_live_info_by_uid?uid=...                     
 - 剪片用重编码（`-c:v libx264 -preset veryfast -crf 20 -c:a aac`）：`-c copy` 只从最近关键帧起，循环点会偏移 1–2 秒。
 - 剪完用户接着说「加字幕 / 调好颜色字号字体」：走 chinese-audio-transcription 技能下的「视频烧录中文字幕」参考（subtitle-burnin）——ASS 烧录硬字幕 + 三版同帧样式对比让用户挑，默认推荐白字红底。
 - 长时间录制挂接力：注册一个 `script` + `no_agent=true` + `deliver=local` 的 Hermes cron interval 任务，脚本轮询录制日志的出现完成标记后自动触发后处理，健康时零 stdout 不打扰用户（容器无 systemd，pid 1 是 s6-svscan，用 cron 脚本模式而不是 systemd service 做保活/接力）。
+
+### 拆好的片子存哪（「存好」）
+
+用户说「存好」＝ 把产物从 `/opt/data/cache/scratch/` 挪进工作区（scratch 闲置 24 小时就清），固定落点 `/opt/data/workspace/04_Assets/直播录像/<YYYY-MM-DD>_<房间>_<开录HHMM>/`：
+
+- `完整一遍1-HHMM-HHMM.mp4`、`完整一遍2-HHMM-HHMM.mp4`（文件名用原片时间码，`-c copy` 切）
+- `原片-HHMM-HHMM-一小时.mp4`（整段转封装留底）、`events.jsonl`、`asr.jsonl`
+- `README.md`：文件清单表（时长／大小／覆盖哪段）、切分依据（边界秒数＋那一句转场原话）、哪段没切、重做命令
+- 再在 `02_Knowledge/直播复盘/` 放一张短说明卡指过目录
+- 大二进制不进 git：`/opt/data/workspace/.gitignore` 追加 `04_Assets/直播录像/**/*.mp4`（README、json 照常入库）
+- 确认 mp4 落地后删掉 scratch 里的 `video.flv` 和 16k wav；消息里只报：每遍起止时间码、时长、大小、存哪，再主动补一句「文件太大发不了，要发我给你切片／压小」
 
 ### 预约录制：「16 点到 17 点去录一场，录完切一个循环，失败 17 点重录」
 
@@ -201,7 +217,7 @@ GET  /api/v1/douyin/web/fetch_user_live_info_by_uid?uid=...                     
 - **坑：`process_live.py` 吃两个参数（`src` + `prefix`）。** 只给一个直接 `IndexError: list index out of range`，日志第一行就是 traceback，看着像脚本坏了，其实是参数少一个。
 - **坑：ffprobe 读正在录的 flv，`duration` 是 `-t` 预写的目标值，不是已录时长。** 起播 15 秒的 1500 秒任务会显示 `duration=1500`、算出码率只有 13 kbps，看着像流坏了。判断正常与否只看 `size` 是否在长（约 8 MB/分钟）。
 - **坑：默认 `python3` 跑 funasr 脚本。** 用 `/opt/data/tools/funasr-venv/bin/python`；`yt-dlp` 也装在这个 venv 里（`python -m yt_dlp`）。
-- **坑：`asr_full.py` 只有两个位置参数、没 argparse。** 用法 `asr_full.py <音频> <输出.jsonl>`；跑 `--help` 直接 `IndexError: list index out of range`，看着像脚本坏了。 25 分钟音频约 120 秒转完（rtf 0.057）。
+- **坑：`asr_full.py` 只有两个位置参数、没 argparse。** 用法 `asr_full.py <音频> <输出.jsonl>`；跑 `--help` 直接 `IndexError: list index out of range`，看着像脚本坏了。4 核实测 60 分钟音频跑约 35 分钟（rtf 0.5–0.6，10 分钟一片、每片 5 分钟左右），别按早期 rtf 0.057 估；超时按 音频时长×1.2 设，后台跑并用 `process_manage` 的 `log` 看每片进度，别靠 sleep 盲等。
 - **坑：同一条 flv sign 用第二次会连不上。** 先 `-t 6` 试过、再用同一条地址起长录，ffmpeg 卡在开流阶段——**输出文件根本不创建**（`/proc/<pid>/fd` 里只有 socket、没有目标文件），几十秒后报 `tls: Unknown error` / `Error opening input: Input/output error`。别当地址过期排查：sign 有并发限制。重载直播间页面重抓一次地址即好；长录加 `-rw_timeout 15000000` 防无限等。**起长录后 10 秒必查一次文件是否在长**，否则 25 分钟后才发现录了个空。
 - **坑：把后处理算出的周期直接写进汇总／档案。** 自动收尾脚本不等独立校验就把 `loop_period` 落进交付物，上游若是 lag=1 假解，错误结论就进了档案。周期／接缝先对照验收拼图和距离曲线确认再落盘；已写错的结论要回头改掉，不能留着。
 - **坑：从页面 HTML 正则抠流地址。** HTML 里搜得到的 flv URL 常只有 `expire`、缺 `sign`，直接给 ffmpeg 拉就是 `403`（实测西麦直播间）。诊断时把它和一条已知能拉的流逐参数对比，一眼看出缺 `sign`；修复只能从真实请求重抓（第 2 节），别在 HTML 上继续调正则。

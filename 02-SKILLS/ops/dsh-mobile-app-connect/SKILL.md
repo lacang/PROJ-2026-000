@@ -15,6 +15,8 @@ metadata:
 ## When to Use / 何时用
 用户要在自己手机装官方 DSH Mobile App，连**服务器侧**的大肥鱼（不是电脑桌面版）。
 
+用户说的是 **DSH Go**（ccch1mneyyy/dsh-Go，SSH 主机方式连 DSH Web / Agent Host / 赫尔墨斯）时，不走本技能，改走 `dsh-go-host-connect`。
+
 ## Mac 桌面版 DSH（0.3.x）连手机：插件 dsh-mobile
 
 用户要的是「我电脑上的 DSH 也能连手机」，别套下面服务器那套 nginx/3082 方案——0.3.0 起的桌面端有现成插件，局域网扫码即可，不用公网反代。
