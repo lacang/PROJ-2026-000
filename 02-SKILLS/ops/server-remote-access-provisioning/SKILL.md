@@ -1,6 +1,6 @@
 ---
 name: server-remote-access-provisioning
-description: "给外部 agent 开 SSH 访问"
+description: "给外部 agent 开 SSH 或签名 HTTPS 管理接口"
 version: 1.0.0
 author: 大骚鱼
 license: internal
@@ -84,6 +84,9 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 - 主机指纹从 `/etc/ssh/ssh_host_ed25519_key.pub` 用 `ssh-keygen -lf` 现取，不凭记忆。
 - 只动目标用户的 `authorized_keys`，不碰 `sshd_config`、不 reload sshd。
 - Hermes 安全闸按命令文本拦：ssh 命令行里用 `>` 重定向写系统账号配置文件会报「拒绝执行：重定向覆盖账号文件或私钥。」，用 `rm`/`sed -i` 碰公钥文件会报「拒绝执行：账号文件或 SSH 私钥被删除或改名。」。改用远端 `python3 -c` 的 `Path.write_text` 写文件，多行内容先本地 base64 再解码写盘；被拦后换写法一次过，别原样重试。
+
+## 不开 SSH 的替代：签名认证的 HTTPS 管理接口
+外部 agent 要看主机身份、服务状态、受控管理，而用户不想开 SSH / 不想暴露生产后台时：起独立小服务只绑 127.0.0.1，经已有合法证书的 HTTPS 入口（Tailscale Funnel 路径或 nginx 反代路径）对外，Ed25519 请求签名 + 时间窗 + 请求体摘要 + nonce 防重放 + 全量审计 + 热加载撤销。完整配方（签名原文、Funnel 剥前缀陷阱、隔离→生产→公网三级验证、远程写文件姿势，以及 phase2 的工程文件分块传输/断点续传、异步构建测试任务与产物、容器管理独立服务+独立密钥（docker 组不与构建执行器同用户）、服务管理白名单、确认令牌与回滚、Python 服务端必调项与 fd 泄漏坑）见 `references/signed-admin-api.md`。
 
 ## 直连被墙时的兜底：HTTPS 上的 WebSocket 隧道
 公网 TCP 端口被黑名单 + 云安全组双挡，而出网 HTTPS 通时，走 WebSocket 承载 SSH。完整配方见 `references/ws-tunnel-ssh-fallback.md`。要点：quick tunnel 地址重启会变，必须留刷新办法或改固定域名。

@@ -59,7 +59,7 @@ metadata:
   2. `remote/cloudflared/control.json` → `enabled:false`；`remote/origin/control.json` → `enabled:true`
   3. 新建 `remote/origin/config/settings.json`：`{"version":1,"publicOrigin":"https://<node>.<tailnet>.ts.net","listenHost":"127.0.0.1","listenPort":3444,"allowedCidrs":["127.0.0.0/8"]}`（只允许这五个键；listenPort 避开 3080/3443）
   4. 新建 `remote/origin/config/upstream.json`：`{"version":1,"mode":"external"}`（external＝本地端口监听起来即就绪，上游由桌面 WebServer 自己接）
-  5. 重启 App 才生效：`osascript -e 'quit app "DeepSeek Harness"'`、`pgrep` 取 PID 再 `kill`、`open -a "DeepSeek Harness"`，等约 12 秒；`lsof -nP -iTCP:3444 -sTCP:LISTEN` 要看到新进程在听（侧栏「移动访问」显示未勾选不影响 origin 通道，以端口 + 公网状态码为准）
+  5. 重启 App 才生效：`osascript -e 'quit app "DeepSeek Harness"'`、`pgrep` 取 PID 再 `kill`、`open -a "DeepSeek Harness"`，等约 12 秒（`osascript quit` 和 `kill -TERM` 都可能杀不掉桌面 App，`pgrep -f "DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness"` 还有 PID 就 `kill -9` 再 `open -a`）；`lsof -nP -iTCP:3444 -sTCP:LISTEN` 要看到新进程在听（侧栏「移动访问」显示未勾选不影响 origin 通道，以端口 + 公网状态码为准）
   6. 改指 Funnel：`/Applications/Tailscale.app/Contents/MacOS/Tailscale funnel --bg --https=443 http://127.0.0.1:3444`（不带 `https+insecure`），`funnel status` 核对 `/ -> http://127.0.0.1:3444`
   7. 验证只认状态码：`curl -s -o /dev/null -w '%{http_code}' https://<node>.<tailnet>.ts.net/` 返 **401 `authentication_failed`** 才对（403=Host 没过仍指错端口；401=链路通、只差配对）。
 - 配对窗口管理接口是 `POST /api/mobile-access/remote/pairing/open`（默认 TTL 2 分钟、一次性）。**最短路是 CDP 在页面上下文直接 POST 它**，带桌面端管理头 `x-dsh-mobile-desktop-admin: dsh-app://app`（键值来自 client.js 的 DESKTOP_ADMIN_HEADER / DESKTOP_ADMIN_MARKER）→ 201 直接回 `{token,expiresAt,pairUrl,appKey,qrSvg}`，不需要点任何 UI：
@@ -225,6 +225,23 @@ curl -s http://127.0.0.1:9223/json | python3 -c 'import json,sys;print(json.load
 - 先按标题正则选测试类（一句话 / 你是谁 / 回复收到 / pong / 连通性验证 / 文件写入验证 / 界面确认测试），再排除真工作（C152、部署与验证、修复与验证、批2、脚本包），把清单先给人看一眼。
 - 别直接 rm：`mv` 到 `/opt/data/cache/dsh-sessions-trash-<时间戳>/<cwd>/<id>` 并写 deleted-list.txt；再从 `entries` 删键，同步从 `session-message-time.json`、`session-activity.json` 删 key，回写 JSON。DSH 在跑不影响，重启后重扫。
 - 用 execute_code 跑 Python：在 `bash -lc '... python3 - <<EOF'` 里嵌带引号的 f-string 容易转义炸出 SyntaxError。
+
+### 归档历史会话（服务器 DSH 和 Mac 桌面 DSH 都适用）
+用户说「把历史会话清理一下，没用的挪出去归档」时：
+- **界面会话列表不是扫盘来的**，真源是 `~/.dsh/storages/workspace.json` 的 `tables.workspaces[*].sessionIds`（服务器 `<本机凭据文件>/storages/workspace.json`）。磁盘上常有几百个会话目录而列表只有几十条，差的是子代理/孤儿会话。只 mv 目录不改这个文件，界面仍列着这些条目、点开报错；只删 id 不 mv，文件还占磁盘。
+- 步骤（顺序要紧：**先停进程，避免它把内存里的旧列表写回磁盘**）：
+  1. 备份 `workspace.json` 成 `workspace.json.bak-<日期>-archive`。
+  2. 按 mtime 把旧会话目录 `sessions/<cwd>/<id>/` mv 到归档目录（如 `/opt/data/archive/dsh-sessions-<日期>/server/<cwd>/<id>`，Mac 用 `~/.dsh/sessions-archive-<日期>/`），保留 cwd 层级方便原路搬回。
+  3. 从 `workspace.json` 每个 workspace 的 `sessionIds` 里删掉被归档的 id；`global.archivedSessionIds` 留空即可（那是 DSH 自己的「已归档」集合，文件搬走后别往里加）。
+  4. 重启：服务器 `pgrep -f "dsh web --host"` 取 pid → `kill <pid>` → `bash /opt/data/cache/start_dsh.sh`（`dsh_web_guard.sh` 的 cron 通常停用，别指望它自动拉起）；Mac 桌面 App 见「重启 App」那条。
+- **保留集不能只按日期切**：`<本机凭据文件>/storages/schedule.json` 里定时任务的 `involvedSessionIds` 引用的会话、以及当前还在等审批/在跑的会话都要留，哪怕日期旧。默认留最近 2–3 天的即可，其余全归。
+- 验收：`sessionIds` 总数 == 留下的会话目录数，web 返 401（正常），Mac App 进程起来了。
+- 回滚：把归档目录搬回 `sessions/<cwd>/`，id 加回 `sessionIds`。
+
+### 历史会话列表为空（手机 App 显示 0 条）
+- 先看访问日志里 App 实际发的请求参数，不要先猜超时或扫描慢：18:40 改等待上限 60 秒、18:48 改查询范围加缓存，两版都没用（用户回「还是不行」），真因是 **App 带 `cwd` 参数、服务端按 cwd 精确过滤**，会话分布在 `/opt/data` 与 `/opt/data/home` 时选任何工作区都过滤成 0 条。去掉该接口的 cwd 过滤即好，实测带任意工作区参数 0.01 秒返回全量、冷请求约 11 秒。
+- 列表只含 App 里跟赫尔墨斯聊过的会话，微信那条通道的记录不在里面，别当成 bug 去查。
+- 排查记录：`06_Operations/2027-01-01_DSH-Go历史会话列表为空排查记录.md`。
 
 ## 两个 DSH 实例互通（跨机派活/台账）
 远程配对只是把手机接进来了；要让服务器 DSH 与本机 DSH 互相派活、回收结果，走另一套（任务台账 + bridge，含两端 `dsh headless` 无头执行路径），见 `dsh-cross-host-bridge`。

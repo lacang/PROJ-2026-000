@@ -44,6 +44,7 @@ metadata:
 - `/opt/data/cache/asr_probe/hotwords.txt` —— 通用+哲学/精神分析热词，按领域往里加
 - 实测：32 秒视频 9–11 秒转完（含模型加载），RTF≈0.06/约 16x 实时；6 分钟视频约 20–30 秒。中文专名（三省六部/十七k star/太子/中书省）识别正确。
 - **下载**：抖音登录态浏览器能直接读 mp4 直链，curl 带 Referer+UA 下载即可，免费；不要走 TikHub 计费，也不必把视频传第三方电报机器人（下载 bot 只解决"弄到文件"，转写靠本地 ASR，bot 帮不上，且外传素材有风险）。bot 只做直链拿不到时的兜底。
+- 另有常驻 SenseVoiceSmall HTTP 服务 `/opt/data/scripts/stt_server.py`（`127.0.0.1:8098`，`/opt/data/tools/funasr-venv`）供实时短音频用；它的 OpenAI 兼容封装（手机 App 语音设置里填 baseURL + key）见 `nginx-service-gateway` 技能的 `references/openai-compatible-local-gateway.md`。
 
 首次从零安装（venv 丢失时才需要）：
 

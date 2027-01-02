@@ -77,6 +77,10 @@ metadata:
 - 也可以不落地直接读：把 python 脚本从 stdin 喂给 `ssh mac 'python3 -' <<'EOF'`，Mac 自带 python3 有 `zstandard`（Mac 没有 zstd 命令行）。必须 `ZstdDecompressor().stream_reader(fh, read_across_frames=True).read(N)` 一次性取字节再解码；直接 `for l in stream_reader(...)` 会抛 `io.UnsupportedOperation`。
 - 追「这是啥时候派的任务 / 任务原话是什么」：会话文件首行是 `{"type":"session","createdAt":<毫秒>}`，紧接的 `agent/inbox/spliced` 行的 `inserted[].content[].text` 就是下发的任务书原文。先看 `cronjob_manage list` / `/opt/data/cron/jobs.json` 里那条播报任务的 `created_at`（盯梢任务一般和派单同一时刻建），再按时间到 Mac 对应 workspace 的 `~/.dsh/sessions/--Users-xuanbo-Documents-deepseek-harness-default-workspace--/` 找当时新建的会话目录，读首行与 spliced 原文即可定时间、定内容。
 - 它 curl 下载返 `http=000` / 超时就说明外网不通，别等它重试；Mac 侧代理见 `mac-remote-app-provisioning`。
+- **卡在审批的会话长什么样**：尾部是 `approval/asked` 而没有对应的 `approval/decided`，就是它在等人点授权弹窗，可能一卡半小时——不是死机也不是在思考。`plugin:timeline/report` 行里的 summary（progress / uncertainties / userActions）就是它自己的进度摘要，读它最快。能替它把卡住的活干完就自己干（如从服务器 ssh 直接续传它要下的文件），干完再告诉用户去点拒绝/取消。
+- 事件类型看 `type` 字段：`user/message`（不是 `role: user`）、`assistant/message`、`tool/call`、`tool/result`、`job/registered`、`job/settled`、`approval/asked|decided`、`goal/change`、`session/title`、`plugin:timeline/report`；先统计各 type 数量再看尾部几条，比逐行读省很多。
+- ssh 非交互 shell 在 Mac 上没有 node（`node: command not found`）也没 zstd：最省事是 `scp mac:<session.v4.jsonl.zstd> /opt/data/cache/scratch/x.zst` 回容器，用容器 node `zlib.zstdDecompressSync` 解压成 jsonl 再分析。
+- 桌面 App 的会话列表真源是 `~/.dsh/storages/workspace.json` 的 `sessionIds`；归档清理见 `dsh-mobile-app-connect` 的「归档历史会话」。
 
 ## 验证口径
 - 服务器侧：`curl -s --noproxy '*' http://127.0.0.1/dshbridge/health` → `{"ok": true, "who": "server"}`。带 token POST `/task` 一条「只回复两个字：收到」应回 `output: "收到"`；无 token 应 401。

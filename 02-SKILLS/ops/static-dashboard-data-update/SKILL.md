@@ -30,9 +30,10 @@ metadata:
 ### 2. 读明细表（openpyxl 崩就走 XML）
 - 先试 openpyxl；报 `Fill() takes no arguments` 是样式表不兼容，**别在版本上纠缠**，直接用 `zipfile` + `xml.etree.ElementTree` 读原始 XML：
   - `xl/workbook.xml` 取 sheet 名 → `xl/_rels/workbook.xml.rels` 取 rId→`sheetN.xml` 映射；
-  - `xl/sharedStrings.xml` 建字符串表（`t="s"` 的单元格 v 是索引）；
+  - `xl/sharedStrings.xml` 建字符串表（`t="s"` 的单元格 v 是索引）；单元格还要认 `t="inlineStr"`（值在 `<is><t>` 里），源表和仓库里的数据文件都可能用其中任一种；
   - `xl/worksheets/sheetN.xml` 逐行取单元格，列字母转下标。
-- **按目标月份名精确选 sheet**：这类源工作簿常含几十个月份 sheet 外加「排班表」和汇总表，不要用第一个 sheet，也别把排班表当明细；用 `workbook.xml` 里的 sheet 名匹配目标月份（如 `2026-12`）再解析。
+- **按目标月份名精确选 sheet**：这类源工作簿常含几十个月份 sheet 外加「排班表」和汇总表，不要用第一个 sheet，也别把排班表当明细；用 `workbook.xml` 里的 sheet 名匹配目标月份（如 `2026-12`）再解析。源表常同时带下个月（未过完）的 sheet —— 用户说哪个月就只取哪个月，别顺手把下月未完成数据带进去，交付时说明另一位没动的 sheet。
+- 源明细有 20 多列，看板数据文件只要契约里的 5 列（日期/主副播/时长/GMV/消耗）；先打开仓库里现有的同周期数据文件（openpyxl 读不了就用 XML）看一眼它的真实列序、日期文本样式、字符串写法，新文件照这个形状生成。仓库里同月文件可能已有半月旧数据，整月新表直接整个覆盖同名文件即可。
 - 日期若是 Excel 序列号：`date(1899,12,30)+timedelta(days=n)`，再按看板要求格式化成文本。
 
 ### 3. 核对完整性与名单
@@ -42,11 +43,12 @@ metadata:
 
 ### 4. 本地先复算再 push
 - 本地没 pandas 也能用纯 Python 复现评分逻辑（各组 sum、基准值、四维打分、排序），确认排名合理再 push —— push 后才发现异常要多走一轮 CI。
-- 写回数据文件用**全新 Workbook**（write-only 不碰原文件样式），CI 侧 pandas 才读得动。
+- 写回数据文件用**全新 Workbook**（openpyxl 读源表会崩但新建写出没问题）；写完后用自己写的 xlsx 跑纯 Python 复算，拿到和 CI 同口径的排名表，顺便确认日期/主播列在写入后没丢。
 
 ### 5. push 触发 CI
 - clone 后首次 commit 先设本地身份 `git config user.name/user.email`，否则报 `unable to auto-detect email address`，commit 静默失败、push 显示 up-to-date。
 - 只 add 本次改动的文件；push 后盯 Actions：重算 job + Pages 发布 job 都要 success。重算 job 自动 commit 回写后的页面，那次 commit 又触发一轮 Pages 发布 —— 等最后一版成功再验。
+- 查 Actions 用 runs API 单次查询（`?per_page=5` 看 status/conclusion/head_sha），别写长循环 pipe 到 tail 死等（输出被缓冲、超时啥也看不到）；push 后先等约 1 分钟再查一次，没完再查。同一个 sha 出现两条 Pages 发布、前一条 `cancelled` 是正常的（被 bot 回写后的那次发布顶掉），以最后 success 的为准。
 
 ### 6. 验证线上（不可省）
 - 拉线上页面加 cache-buster（`?t=$(date +%s)`）；用新地址，不是旧的。

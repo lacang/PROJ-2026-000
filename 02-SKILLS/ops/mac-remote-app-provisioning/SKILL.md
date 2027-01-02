@@ -68,6 +68,8 @@ metadata:
 - **装第三方 .pkg（Tailscale 这类）**：在服务器下包（Mac 上 curl `pkgs.tailscale.com` 返 502，服务器能通），`ssh mac 'cat > /tmp/x.pkg' < x.pkg` 传 22MB 没问题；装包要管理员授权（本机密码不要写进命令行参数）。装包返回 0 只说明 App 到了 /Applications，**不等于能用**：带网络扩展的 App 还要用户在 GUI 里批准系统扩展，先 `systemextensionsctl list` 看对应 bundle 状态，`[activated disabled]` 就是没批、`[activated enabled]` 才算生效；没批前 `tailscale up --auth-key=…` 会一直挂着不返回，必须用本机 `timeout` 包住。
 - **验收**：`defaults read <Info.plist> CFBundleShortVersionString` 和 `/usr/local/bin/codex --version` 都等于目标版本号才算完；后台装完记得 `open -a "DeepSeek Harness"` 把 App 拉起来。
 - 下载大文件（DMG 300MB+、tar.gz 130MB+）加 `curl -fL --retry 3`，整个流程放后台跑，别占对话。
+- 下载卡住/龟速：先试直连——`env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u all_proxy curl -L --fail --retry 8 --retry-all-errors -C - -o <file> <url>`（走代理可能只有几 KB/s 还频繁超时，直连可到几百 KB/s）；`-C -` 对 nightly.link 这类 GitHub Actions 产物镜像同样续传有效，续传前 `stat -f '%z' <file>` 看已有字节。下完必须核对官方大小 + `shasum -a 256` 一致才算完成，别只看 curl 退出码。用户说「下好放系统下载文件夹」就 `mv` 到 `~/Downloads/` 并 `ls -la` 回读。
+- 关桌面 App：`osascript quit` 与 `kill -TERM` 都可能不退出（`pgrep -f "DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness"` 还在），`kill -9 <pid>` 才掉；`open -a "DeepSeek Harness"` 拉起后 `pgrep` 确认新 PID。
 
 ### 8. GitHub 拉不动时给 Mac 配代理（ClashX 装着但没跑）
 

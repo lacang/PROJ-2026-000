@@ -19,7 +19,8 @@ metadata:
 ## 现状（别重复摸索）
 - 服务器 <服务器IP>（tailnet 名 vm-0-16-ubuntu，100.85.55.62）在 tailnet 里；它的 2222 是 `tailscale serve` 转到本机 127.0.0.1:2222，不是到 Mac 的通道。
 - Mac（节点 xuanbo-mbp，100.96.32.70）已接入；认证 key 在 `<本机凭据文件>`（600，不回显）。
-- tailnet 账号 1228799009@；Funnel 默认没开。
+- tailnet 账号 1228799009@；Funnel 已开：`https://vm-0-16-ubuntu.tail914eaa.ts.net/asr` 反代宿主 `127.0.0.1:18099`（容器 8099 的转写网关），`/dot-admin` 反代 `127.0.0.1:18100`（Dot 管理 API）；根路径 `/` 已从 funnel 摘掉只留 tailnet。
+- **ts.net Funnel 地址本身就是一条公网可达、证书有效的域名 HTTPS 入口**（Let's Encrypt 签给节点 ts.net 名，不是 IP 证书）：对方报 443 自签或 8082 IP 证书“名称不匹配”时，优先给它这条。
 
 ## 给 Mac 装并登录（实测流程）
 1. pkg 在容器侧先下好再传到 Mac（Mac 直连 pkgs.tailscale.com 曾返 502）：`curl -L -o /tmp/ts.pkg https://pkgs.tailscale.com/stable/Tailscale-<ver>-macos.pkg`，用 `ssh mac 'cat > /tmp/ts.pkg' < 本地文件` 传过去。
@@ -33,6 +34,27 @@ metadata:
 - `tailscale status`、`tailscale ip -4`、`tailscale serve status`、`tailscale funnel status`（未配置回 `No serve config`）。
 
 ## Funnel / Serve：把本地服务给公网或 tailnet
+
+### 挂单个路径上 Funnel（已有节点、免买域名的合法 https）
+
+```bash
+sudo tailscale serve status --json      # 先看现有 handler 与 AllowFunnel
+sudo tailscale funnel --bg --set-path=/asr http://127.0.0.1:18099
+sudo tailscale serve --https=443 --set-path=/ off   # 摘掉不该公网暴露的旧 handler
+```
+
+- **Funnel 带宽很窄，别拿它做大文件传输**：从本机实测单连接约 10KB/s（小请求也要 1–2s；1MB 上传 40s 量级，16MB 单连接要半小时），而同一条链路直连公网端口（如 8082/80）约 13MB/s。原因：funnel-ingress 节点多为 IPv6-only，本机无 IPv6 就只能走欧洲 DERP 中转。缓解：分块（64KB）+ 多连接并发，吞吐近似线性叠加（4 连接≈4x，8–32 并发能把 16MB 压到 2–4 分钟）；写服务端时要同步调大 `ThreadingHTTPServer.request_queue_size`（默认 5，32 并发会卡死）和 `Handler.timeout`（默认 20s 级别，慢链路读块会超时 500）。
+- **Funnel 开关是整端口级**：`AllowFunnel` 只到 `<host>:443`，一旦开 funnel，443 上所有 handler（包括先前只给 tailnet 的 `/`）全部公网可达。开完马上把别的路径 `off` 掉，别把内网面板推到公网。
+- funnel 会**剥掉挂载前缀**再转给 upstream：`/asr/health` 到 upstream 就是 `/health`，所以 upstream 那边写 `location / { proxy_pass .../; }`。
+- 加新路径不会动现有 handler：`tailscale funnel --bg --set-path /dot-admin http://127.0.0.1:18100`（等号/空格都行），改前把 `tailscale funnel status --json` 存备份，改完 `tailscale funnel status` 核旧路径还在。
+- 前缀被剥会影响 upstream 里任何按请求路径做的校验（签名原文、路由匹配）：客户端按完整公网路径签名，服务端对「收到的路径」和「前缀+收到的路径」两种原文都验一次；排障时看 upstream 审计里记的 path 就知道前缀是否被剥。
+- 宿主机上 curl 自己的 ts.net 域名可能报 CA 不受信任（本机 CA 包问题），不代表证书/ Funnel 有问题；从容器或另一台外部机测。
+- `--bg` 配置持久；容器（容器里没有 tailscale 命令、DNS 也解析不了 ts.net）里想验证就用 `curl --resolve <node>.<tailnet>.ts.net:443:<funnel入口IP>`，或从已入 tailnet 的 Mac 跑 `curl --noproxy '*'`。
+- 外网可达性用 check-host.net API 验：`GET https://check-host.net/check-http?host=<urlencode URL>&max_nodes=3` 拿 `request_id`，等几秒查 `https://check-host.net/check-result/<id>`；DNS 用 `/check-dns`、端口用 `/check-tcp`（可用来摸哪几个端口公网开放）。
+- 容器/本机 DNS 解析不了 ts.net 是正常的（MagicDNS 域名），不代表 funnel 没生效。
+
+### 首次开 Funnel 要机主点开关
+
 - 两个开关都在 tailnet 控制台，默认全关，auth key 改不了，助手也代不了（账号没有 API key，Mac 浏览器里查过 Chrome/Edge/Safari/Cookies 都没有 tailscale 登录态）：
   - `tailscale funnel --bg --https=443 https+insecure://<LANIP>:<port>` → `Funnel is not enabled on your tailnet. To enable, visit: https://login.tailscale.com/f/funnel?node=<id>`
   - `tailscale serve --bg --https=443 https+insecure://<LANIP>:<port>` → `Serve is not enabled on your tailnet. To enable, visit: https://login.tailscale.com/f/serve?node=<id>`

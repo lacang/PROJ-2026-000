@@ -23,6 +23,7 @@ metadata:
 - 「买台境外服务器挂域名」「这个需要备案吗」「两台机器之间怎么同步」——分工与备案判据见 `references/cross-border-hosting.md`
 - 「把这个网页改成中文 / 改页面文案」但上游是只读镜像、不愿改打包产物 —— 先查自带 i18n，再用 nginx `sub_filter` 注入，见 `references/html-inject-localization.md`
 - 「要不要买域名」「免费证书行不行」「自己用需要 HTTPS 吗」——取舍与签发路径见 `references/self-host-entry-tls.md`
+- 「给我一个证书有效的 HTTPS 入口 / 管理接口地址」（对方要拿它走代理握手、配授权）——本机现成入口地图与外部视角验证法见 `references/self-host-entry-tls.md` 末节
 
 ## 铁律
 
@@ -161,6 +162,24 @@ location /research/ {
 relay 直接拷 `templates/tcp-relay.py`（asyncio 双工，改两行端口常量）。跑起来先验证 relay 自己：容器内 `curl 127.0.0.1:<旁路>`、宿主机 `curl <容器IP>:<旁路>`，返回 200 或 401 都算通（401 说明上游答了话）。
 
 relay 是普通进程，不挂在 s6 下，网关一重启就没了。配 `templates/relay-guard.sh` 当看门狗（`/dev/tcp` 探活 → 不在就 `setsid nohup` 拉起 → 正常时静默），注册成 `no_agent` cron 每 5 分钟跑一次：脚本型任务零 token，比 agent 型稳。**cron 的 `script` 只收相对 `/opt/data/scripts/` 的文件名**，传绝对路径会被拒。
+
+## 把本机模型服务接成 OpenAI 兼容 API（手机 App 要填的 baseURL + Key）
+
+用户发来手机 App 的「语音/转写」设置页截图（选项「其他云端服务 / OpenAI 兼容」，要填接口地址、API Key、模型，默认提示里写着 SiliconFlow），问「这块怎么填？把 Key 给我」。
+
+**先按用户点名的 provider 办。** 他问「火山的 Key」就先把那把 key 明文给他，再补一句该家能不能直连这种 OpenAI 兼容口（火山方舟无 `/v1/audio/transcriptions`，豆包语音是 `X-Api-Key` 自家协议，都填不了这个页面）；别不声不响拿自建方案顶掉他要的东西，他会直接回「我不要硅基流动的，把火山的给我」。只有他点头用自建口、或要填的就是这个兼容口时，才上下面这套：第三方那把可能早过期（发之前先验活，见 `rootless-service-ops`），而这台容器里本来就常驻着一个 SenseVoiceSmall 转写服务（`/opt/data/scripts/stt_server.py`，`127.0.0.1:8098`，`/opt/data/tools/funasr-venv` 跑），外面包一层 OpenAI 兼容口就完事，零成本、不依赖外网。
+
+1. **网关脚本** `/opt/data/scripts/asr_openai_gateway.py` 绑 `0.0.0.0:8099`（宿主机 nginx 要走容器 IP `172.17.0.2`，绑回环就够不着）。`POST /v1/audio/transcriptions` 收 multipart 的 `file` 字段，`ffmpeg` 转 16k 单声道 wav，转发给 8098，回 `{"text": "..."}`；Bearer 鉴权，key 存 `<本机凭据文件>`（600）。**模型名一律忽略**——App 里填 `FunAudioLLM/SenseVoiceSmall` 或 `whisper-1` 都通，不用为了换名改代码。
+2. **Python 3.14 没有 `cgi` 模块**（`email` 也不适合 multipart 流），手写分割：`body.split(b"--" + boundary)`，每段切 `\r\n\r\n`，取 `name="file"` 那段。无 Bearer 返回 401 `invalid api key`。
+3. **宿主机 nginx** 在 80 的 default_server 块里加 `location /asr/ { proxy_pass http://172.17.0.2:8099/; client_max_body_size 30m; proxy_read_timeout 300s; }`（`/asr/` 尾斜杠剥前缀，容器 IP 用 `docker ps` 那台，端口用网关的）。
+4. **看守**：容器里没有 crontab、s6 只认镜像自带服务，所以挂宿主机 root crontab 每 5 分钟 `docker exec <容器名> bash /opt/data/scripts/asr_guard.sh`（8098、8099 谁不在拉谁，`/dev/tcp` 探活）。
+5. **验收三件**：公网 `curl http://<IP>/asr/health` 200；带 Bearer 的 multipart 请求回 200 且是中文正文；不带 Bearer 401。缺一样都不算配好。
+
+**坑：443 已被 `c152-wss.conf`（`server_name <服务器IP>`，自签证书）占着。** 再写一个同 IP 的 443 server 块会冲突并把对讲机 WSS 路由抢走，`nginx -t` 反而只给个 warning。**不要动 443 那块。**
+
+**坑：App 会拦明文 http。** 手机端提示「服务地址非HTTPS，为防泄露不会发送Key」，80 的 `/asr/` 用不了。别去试 9443/8443/8080 这类旁端口（云安全组只放 80/443/8081，外网连不上），也别想给未备案域名签 HTTP-01 证书（会被接入商 reset）。可行路是 Tailscale Funnel 挂一个 `/asr` 路径（合法 https、不用买域名）：宿主机加 `listen 127.0.0.1:18099` 反代块 → `sudo tailscale funnel --bg --set-path=/asr http://127.0.0.1:18099` → 摘掉 443 上别的旧 handler。步骤与坑见 `tailscale-tailnet-ops` 和 `references/openai-compatible-local-gateway.md`。交付时直接把 https 地址给出去。
+
+完整配方（网关脚本要点、multipart 解析、guard 脚本、nginx 块、实测命令）见 `references/openai-compatible-local-gateway.md`。
 
 ### 密钥留在服务端，由 nginx 注入（接口路径不能挂 auth_basic）
 
@@ -333,6 +352,16 @@ location /s/ {
 别拿这种结果去改配置——会改坏本来是对的配置。可信判据只有两条：**服务器本机 `curl 127.0.0.1`**，和**同一 server 块另一个端口的浏览器渲染**。怀疑命中本地映射时看 `%{time_total}`：几毫秒就到了远端，说明没走真网络。
 
 同一条吞掉公网 IP 的链路也会污染**浏览器**：`goto_url("http://<公网IP>/portal.html")` 可能拿到一个空白页（标题只有一个 emoji、`document.querySelectorAll('.card').length === 0`），看着像门户页坏了。别就此改前端：`curl -s http://<公网IP>/<path> -o /tmp/p.html` 落盘，再用 `file:///tmp/p.html` 打开截图、用 `js()` 取 DOM 验证。落盘那份是服务器真实响应，浏览器直连那份是代理产物。
+
+### 坑：从本机/容器打自己的公网 IP 超时，不等于端口没放行
+
+云主机一般不做 hairpin NAT：宿主机自己 `curl https://<公网IP>:<端口>/` 和容器里同样请求都会 `Connection timed out`，即使该端口对外是通的。反向也不成立：`curl --resolve <IP>:<端口>:127.0.0.1 https://<IP>:<端口>/` 拿 200 只证明本机 listener 在、证书能验，不证明公网可达。两边都测过再下结论，判据是**第三方网络**打一次：
+
+```bash
+ssh -o ConnectTimeout=8 <外部主机> "curl -sS -m 10 -o /dev/null -D - https://<IP>:<端口>/<路径> 2>&1 | head -6"
+```
+
+同机顺带扫一遍候选端口（`curl -s -m 4 -o /dev/null -w '%{http_code}' http://<IP>:<端口>/`），把「证书不对」「外部不通」「通了」三类分开。外部通而本机超时 = 正常现象，别去改防火墙或 nginx。
 
 ### 坑：拿根路径 404 判定「后端没起」
 

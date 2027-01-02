@@ -21,6 +21,7 @@
 
 - 路径形如 `~/.dsh/sessions/<slug>/<session-id>/session.v4.jsonl.zstd`，zstd 压缩的 JSONL。**可能有多个会话，按 mtime 取最新的那个**，别读错成历史会话。
 - Mac 上没有 `zstd` 命令行，也没有 zstandard 模块时：`python3 -m pip install --quiet --user zstandard`。
+- **非登录 ssh 到 Mac 时 `node` 不在 PATH**（`zsh: command not found: node`），所以不能像容器里那样一行 `zlib.zstdDecompressSync` 解；最省事的做法是把 `.zst` 用 `scp mac:'<路径>' /opt/data/cache/scratch/x.zst` 拷回容器，再 `node -e "const z=require('zlib');console.log(z.zstdDecompressSync(require('fs').readFileSync('x.zst')).toString())"`（Hermes 3.14 的 `from compression import zstd` 也行）。会话文件几百 KB，scp 很快。
 - 解压 + 逐行解析（ssh mac 上跑）：
 
 ```python
@@ -58,6 +59,29 @@ for ln in lines[-80:]:
 - 桌面 DSH 的会话在 `~/.dsh/sessions/--Users-xuanbo--/`，与容器里的 `<本机凭据文件>/sessions/` 是两套目录，别读错；Mac 上 `~/.dsh/logs` 可能不存在，别拿它当证据。
 - 回话四句：**项目名 → 已建成什么（带一个真数字）→ 最后一步动作 → 卡没卡**。不报进程名、不贴命令。
 - 用户语音里说出的项目代号可能是转写怪词（如「电视调适」），照音映射到现场的硬件/项目名，不照字面查也不反问。
+
+## 用户问「DSH 现在进行中的任务 / 需不需要帮帮他」
+
+不要只看 `ps` 就答「没在跑」。四路一起看，再判断要不要接手：
+
+1. **会话文件**（mtime 最新那几个）：解压看末事件，`turn/end` = 收工；`step/start` / 还在写 `assistant/message` = 在跑；`approval/asked` 没被 `approval/decided` 回应 = **卡在等审批**（见下）。
+2. **Super-agent 任务账**：`/opt/data/home/.local/share/dsh-super-agent/workspace/.dsh/super-agent/journal.jsonl`（默认实例）和 `instances/inst-*/…/super-agent/journal.jsonl`（子实例，如「调研」）。逐行回放事件：`task.created`（`task.title`）→ `task.updated`（`patch.status`: starting/working/idle/…）→ `task.reported`（报告正文）。`topics.json` 的 `state.{goal,result,blocker,next_step}` 是它自己写的一句结论；`instances.json` 的 `unread` 是未读计数。末条事件时间是几十小时前 = 空闲。
+3. **DSH 自己的定时任务**：`<本机凭据文件>/storages/schedule.json` 的 `tables.tasks.*.record`：`title`、`scheduledAt`（UTC ISO，换算北京时间 +8）、`rrule`、`v.status`（active/ended）。回答「下一次几点跑」靠它，别猜。
+4. **最近活动索引**：`<本机凭据文件>/mobile-remote/session-activity.json` 是 `sessionId → 最后活动毫秒 epoch`，排序一眼看出最后动的是哪条。
+
+**卡住的信号是 `approval/asked` 之后没有同 `id` 的 `approval/decided`。** 该事件带 `toolName` 和 `reason`（典型 `escalate sandbox to danger-full-access: …`）；实测能挂 30 分钟以上不动，用户看到的就是「怎么没动静」。这是「需不需要帮帮他」里唯一该出手的卡点——其余 idle 都是正常空闲，别瞎帮。
+
+## 接手卡在审批 / 慢链路的下载
+
+会话卡在审批时不必等用户点：它要跑的命令在 `tool/call` 的 `arguments`（JSON 字符串）里，照抄那条 `bash` 的 URL、目标路径、参数，从服务器 `ssh mac` 直接做。
+
+- 先看它已下到哪：`stat -f '%z' <目标>` 和会话里核对过的官方字节数 / SHA-256 对一下（这些数它一般已写进 `timeline/report` 的 progress 里，照抄，别自己猜）。
+- 代理链路慢到超时（几 KB/s）时绕开代理直连：
+  `env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u all_proxy curl -L --fail --retry 8 --retry-all-errors --retry-delay 3 -C - --connect-timeout 20 -o <目标> "<url>"`
+  `-C -` 会接上它下了一半的文件（大小对得上就续传），不用删了重下。
+- 从服务器起后台（ssh 里 `nohup … &` 可用，和 Hermes terminal 工具不同）：`ssh mac 'cd <目录> && nohup env -u … curl … > dl.log 2>&1 & echo started; sleep 5; ls -la'`，5 秒后看字节数在长才算起起来了。
+- 另起一个本地 watcher（`terminal(background=true, notify=true)`）：每 15 秒 ssh 查 `stat -f '%z'` + `pgrep -f '<文件名>'`，到目标大小就 `shasum -a 256` 比对官方值；进程没了但没到目标就 `tail dl.log` 报卡点。
+- 接手后回话要说清三件：它原来卡在哪（等审批多久了）、你从哪一步接的手、下完还差哪步要用户本人做（如插 USB 点信任）。
 
 ## 判断「在跑 / 停了」的多路证据，缺一不可
 

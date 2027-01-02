@@ -135,7 +135,21 @@ echo "拉起失败，详见 $LOG"; exit 1                          # 只有这�
 
 **在这台机器上，看门狗由 Hermes cron 脚本模式承载，不是 systemd**（容器 pid 1 是 s6，没有 `systemctl`）。用 `cronjob_manage create` 配 `no_agent=true` + `deliver=local` + `schedule=every 5m`：脚本健康时静默（空输出不发消息），只有真拉不起来才输出一行告警。`script` 参数只收 `/opt/data/scripts/` 下的**裸文件名**，传绝对路径会被 `Script path must be relative to /opt/data/scripts/` 挡回——把脚本放进该目录、只填文件名。看门狗在 `jobs.json` 里是普通 job，备份/审计一并考虑。**确认是误判的看门狗，先 pause 不要 delete**（`cronjob_manage` 的 pause，job 仍留在 `jobs.json`）：要的是"关掉开关、随时能恢复"，删掉就丢了可恢复性，也不利于事后复盘。
 
+**不依赖 Hermes 网关的容器内常驻服务（模型服务、转写口这类），看门狗还可以挂在宿主机 root crontab：**`*/5 * * * * /usr/bin/docker exec <容器名> bash /opt/data/scripts/<guard>.sh >/dev/null 2>&1`。容器里没有 crontab，s6 只认镜像自带的服务定义（`/etc/s6-overlay/s6-rc.d` 里那几个），自己在容器里起的进程网关一重启就没了；宿主机 `systemctl is-active cron` 为 active 即可，容器名用 `sudo docker ps --format '{{.Names}} {{.ID}}'` 查（这台是 `hermes-gateway`）。直接往 root crontab 加行前先 `crontab -l | grep -v <guard>` 去重再写回。
+
 **不是看门狗而是周期业务作业**也走同一套 `no_agent=true` 直跑脚本：周期任务传 `catch_up=true`，容器/网关重启后补跑停机期间漏掉的轮次。作业还在等用户授权/填凭证时，脚本开头先 `[ -f credfile ] && grep -q '^KEY=.' credfile || exit 0` 静默退出，否则凭证没就位前每轮都把“失败”告警刷进对话。成功静默、失败由脚本自己 `echo` 一行摘要再 `exit 0`（引擎对非 0 退出会额外发 error alert，容易重复打扰）。
+
+## 停掉一个项目（下线它的服务与定时器）
+
+用户说「这个项目停掉」时，先枚举该项目在跑的所有东西，再关，不要只停看得见的那一个：
+
+1. **枚举**：`systemctl list-unit-files --no-pager | grep -i <项目关键词>`、`systemctl list-timers --all --no-pager | grep -i <关键词>`、`ps aux | grep -i <关键词>`；Hermes 侧 `grep -i <关键词> /opt/data/cron/jobs.json`——项目常挂着一条「跑完回报 / 盯梢」的 cron，要单独删。
+2. **关**：`systemctl disable --now <timer> <service> ...`，timer 与 service 两个名字都要写进去。只 disable service 会被仍启用的 timer 再拉起来（systemd 会回一句 `its triggering units are still active`）。
+3. **分清独占与共用**：同一台机上给别的产品用的服务（如 mitv-api）不动，只停这个项目自己新增的 helper、状态采集与定时器。
+4. **验证三条**：`systemctl is-active` / `is-enabled` 全为 inactive + disabled；`systemctl list-timers --all | grep <关键词>` 为空；`ps` 无残留进程。
+5. **收尾**：Hermes cron 用 `cronjob_manage action=remove`；工作台里记一行「某项目已停 + 停了哪些单元」，免得下次有人当成故障去拉起。停服务不等于删配置：单元文件留在磁盘，随时能 `enable --now` 恢复。
+
+坑：枚举时别 `grep -rln <关键词> /opt` 这种全盘扫，`/opt` 很大，经 ssh 跑会直接超时；限定到 `/etc/systemd/system`、`/etc/cron.d`、`/usr/local/bin`。
 
 ## 别人下发的配置：默认是不安全的
 
@@ -220,6 +234,8 @@ SSH_ASKPASS_REQUIRE=force DISPLAY=:0 \
 **用户给账号密码时不要登录网页后台。** 用 API key 走接口能拿到同样甚至更准的信息（端点清单、单价、折扣阶梯、今日用量）。密码一旦出现在聊天里，提醒他改密码——但不要去用它。
 
 **key 在聊天里明文漂过一次，就不要当它还是秘密。** 先落 600 文件、后续只引用路径；第一次汇报时顺带一句“这把已经在聊天里出现过，流程跑顺之后去控制台重置一次”。不在当时就逼他重置（会打断正在验证的事），但要留下这句话——否则这笔账永远没人结。
+
+**用户开口要某平台 key 时，先验活再发。** 按这个顺序找：`<本机凭据文件>.md`（含全量密钥索引表）→ `<本机凭据文件>` → `/opt/data/.*key` 文件；`.env.bak*` 里常存着早就不用的老 key（实测翻出来的 `SILICONFLOW_API_KEY` 调 `/v1/models` 返 401 `Token is invalid`），不能直接当可用发。发之前用 `Authorization: Bearer <key>` 打一次该平台的 `/v1/models` 或 `/user/info`，200 才发；401/失效就直说失效，并当场给出能用的替代（自建兼容入口，或另一把验过的 key）。同一家平台可能有多把 key（如方舟有新老两把、语音与方舟是两回事），先分清他要的是哪类/哪个用途，交付时写明这把是什么、另一个是什么。
 
 ## 坑
 

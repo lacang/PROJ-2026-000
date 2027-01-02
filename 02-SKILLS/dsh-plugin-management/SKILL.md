@@ -13,7 +13,7 @@ metadata:
 # DSH 插件管理（多端安装 / 卸载 / 升级）
 
 ## When to Use
-用户要把某个 DSH 插件装到「每一个 DSH」/ 指定某台 DSH 上、卸载、升级，排查「装了没反应」，或要把一条任务交给 DSH 的 Super-agent（脚本派活，见下文），或要查服务器/Mac 两端 Super-agent 的进度与成果，或用户只说「服务器上多智能体调度的工具」问它现在什么情况。
+用户要把某个 DSH 插件装到「每一个 DSH」/ 指定某台 DSH 上、卸载、升级，排查「装了没反应」，或要把一条任务交给 DSH 的 Super-agent（脚本派活，见下文），或要查服务器/Mac 两端 Super-agent 的进度与成果，或用户问「DSH 现在在跑什么/有没有进行中的任务」，或用户只说「服务器上多智能体调度的工具」问它现在什么情况。
 
 ## 实例盘点（这台环境）
 - 服务器容器（DSH 0.2.2-rc.5）：`DSH_HOME=<本机凭据文件>`，profiles：`web`（`dsh web` 3080 在跑，主目标）、`headless`（微信 `/dsh`）、`acp`、`sdk`、`sdk-minimal`、`c152-feiyu-lab`（dsh-feiyu 网关，无 web UI）。
@@ -101,3 +101,18 @@ cd ~/.dsh/profiles/desktop && "/Applications/DeepSeek Harness.app/Contents/Resou
 - **`counts.tasks.failed` 不等于有活没做完**：Router 重派的任务标题带「（重派）」「换模型重试」，按 title 找对应的成功条（idle + completed）再判；要报的是没有对应重派条的 failed，或 working/queued 长期 > 0。
 - **Mac 端**（桌面版 DSH，容器够不到它的 HTTP API）：直接读它的数据文件 `~/Library/Application Support/dsh-super-agent/workspace/.dsh/super-agent/journal.jsonl`（同行目录 `router.json` 有 sessionId；`workspace/.dsh/instances.json` 是实例表，`workspace/.dsh/super-agent.topics.json` 存 topic 目标）。一行一事件，事件类型键是 **`t`** 不是 `type`：`task.created`（`task.title`）、`task.updated`（`patch.status` + ms 时间戳 `at`）、`task.reported`（`report.reason` completed/error + `report.text` 完整结论）、`trigger.*`/`batch.*` 是 Router 批次。
 - Mac 端任务状态会长期停在 `working`（报告回来了 Router 也没改），**判断停没停看最后事件时间**：journal 最后事件和 mtime 跟现在差几小时就是已停手等指令；「最近在干什么」= 按 task.updated/reported 时间倒排最近 5 条 title。
+
+## 查「DSH 现在有没有在跑的任务、要不要帮它」（无 cookie 的只读查法）
+
+用户问「看看 DSH 现在进行中的任务」时，先证明有没有活，再报最近一条的结果和下一次定时。DSH web 的 `/api/*` 不带 cookie 一律 `unauthorized`（token 在 `/opt/data/cache/dsh-web.log` 的 `?token=` 行），没 cookie 时直接读落盘文件更快：
+
+- **在跑的进程**：`ps aux | grep -E 'dsh (headless|web)'`。`dsh web` 是常驻面板，不算任务；没有 `dsh headless` 子进程且没有新写的 session 文件，就是空闲。
+- **最近有活动的会话**：`<本机凭据文件>/mobile-remote/session-activity.json`（sessionId → 最后活动 ms 时间戳），按值倒排取最近几条；标题在 `session-titles.json`。会话正文在 `<本机凭据文件>/sessions/--<cwd 路径 slug>--/<sid>/session.v4.jsonl.zstd`，解压用 node（python 没装 zstandard、也没有 zstd 命令）：`node -e "const z=require('zlib'),fs=require('fs');console.log(z.zstdDecompressSync(fs.readFileSync(p)).toString())"`。末尾有 `turn/end` 且 `reason.kind=="completed"` = 那一轮跑完了。
+- **Super-agent 两个实例**：`.../dsh-super-agent/workspace/.dsh/super-agent/journal.jsonl`（default）和 `.../workspace/instances/<inst>/.dsh/super-agent/journal.jsonl`（如「调研」）；`workspace/.dsh/instances.json` 有实例表与 unread 计数。看最后一条事件的 `at` 离现在多久就能判空闲。
+- **定时任务**：`<本机凭据文件>/storages/schedule.json` 的 `tables.tasks`，每条 `record.title` + `record.rrule` + `record.scheduledAt`（UTC ISO，报给用户换成北京时间）+ `status`（active/ended），`involvedSessionIds` 指回跑它的会话。
+- **插件自身报错**：`<本机凭据文件>/dsh-help-me-to-ask.log` 里出现 `QUOTA`/`Insufficient Balance` = 「帮我问清楚」插件的 brain 默认走 deepseek 官方余额不足、已降级手动确认（`analyze-fallback`）；DSH 主模型走 `cordis.patch.yml` 里的 ark，两者互不影响，别把它当成 DSH 挂了。
+
+坑：
+- **journal 里的 `task.updated` 状态不回落**：任务 `task.reported`（completed）之后 status 可能仍是 `working`。判「有没有在跑」看最后事件时间与有没有新事件，不要逐条看 status 字段下结论。
+- **别把 journal.jsonl 整段打出来**：单文件 1.6 MB、上百条报告，一 grep/tail 就吃掉几万字符并触发截断。用 python 逐行 `json.loads`，只聚合「最后事件时间 + 最近几条 title/status」再打印。
+- **会话目录有两套 cwd slug**（`--root--`、`--opt-data--` 等），按 `<本机凭据文件>/sessions/` 下 `ls -lat` 找最近改动的那个，别只翻 `--opt-data--`。
